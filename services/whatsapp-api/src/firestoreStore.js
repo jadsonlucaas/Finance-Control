@@ -250,6 +250,39 @@ export function createFirestoreStore(db) {
       await deletions.doc(id).set(data);
     },
 
+    // --- Metricas do beta (admin, sob demanda) ---
+    async collectBetaMetricsRows({ months = [] } = {}) {
+      const [usersSnap, tagsSnap, membersSnap, linksSnap] = await Promise.all([
+        db.collection('users').get(),
+        accountTags.get(),
+        betaMembers.get(),
+        links.where('status', '==', 'active').get()
+      ]);
+      const tags = new Map(tagsSnap.docs.map((doc) => [doc.id, doc.data()]));
+      const members = new Map(membersSnap.docs.map((doc) => [doc.id, doc.data()]));
+      const linked = new Set(linksSnap.docs.map((doc) => doc.data().uid));
+      return Promise.all(usersSnap.docs.map(async (doc) => {
+        const uid = doc.id;
+        const profile = doc.data();
+        const [count, usage] = await Promise.all([
+          records(uid).where('type', 'in', ['saida', 'entrada']).count().get().then((agg) => agg.data().count).catch(() => 0),
+          months.length ? db.getAll(...months.map((month) => userDoc(uid).collection('usage').doc(month))).then((snaps) => snaps.filter((snap) => snap.exists).map((snap) => ({ month: snap.id, ...snap.data() }))) : []
+        ]);
+        return {
+          uid,
+          email: profile.email || '',
+          status: profile.status || '',
+          created_at: profile.created_at || '',
+          last_login_at: profile.last_login_at || '',
+          internal_test: tags.get(uid)?.internal_test === true,
+          beta: members.get(uid) || null,
+          linked: linked.has(uid),
+          records: count,
+          usage
+        };
+      }));
+    },
+
     // --- Feedback do beta ---
     async createFeedback(data) {
       const ref = feedbackCol.doc();

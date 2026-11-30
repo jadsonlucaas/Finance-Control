@@ -12,6 +12,7 @@ import { startInboundCleanup } from './inboundMessages.js';
 import { parseNotificationTemplates } from './notificationService.js';
 import { detectProjectId, resolveChannel } from './channel.js';
 import { createBetaInviteService } from './betaInvites.js';
+import { createBetaMetricsService } from './betaMetrics.js';
 
 function required(name) {
   const value = readSetting(name);
@@ -128,6 +129,7 @@ async function main() {
   const accountDeletion = createAccountDeletionService({ store, verifyIdToken, auth: await createAuthAdmin(), stripe, chatwoot });
   const dataExport = createDataExportService({ store, verifyIdToken, chatwoot });
   const betaInvites = createBetaInviteService({ store, verifyIdToken });
+  const betaMetrics = createBetaMetricsService({ store, verifyIdToken });
   // Opcional: templates aprovados na Meta para alertas fora da janela de 24h (JSON por tipo e idioma).
   const notificationTemplates = parseNotificationTemplates(readSetting('NOTIFICATION_TEMPLATES'));
   // Limite diario por usuario (0 desliga). Padrao em src/dailyLimits.js.
@@ -135,7 +137,7 @@ async function main() {
     messages: readSetting('WHATSAPP_DAILY_MESSAGE_LIMIT'),
     tool_calls: readSetting('WHATSAPP_DAILY_TOOL_LIMIT')
   };
-  const app = createApp({ store, resolver: createPhoneResolver(links, { store }), apiKey, accessMode, stripeWebhookSecret, checkout, accountDeletion, dataExport, betaInvites, notificationTemplates, dailyLimits, channel: channel.canal });
+  const app = createApp({ store, resolver: createPhoneResolver(links, { store }), apiKey, accessMode, stripeWebhookSecret, checkout, accountDeletion, dataExport, betaInvites, betaMetrics, notificationTemplates, dailyLimits, channel: channel.canal });
   const port = Number(process.env.PORT || 3000);
 
   const server = http.createServer(async (req, res) => {

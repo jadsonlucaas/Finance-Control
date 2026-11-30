@@ -11,6 +11,7 @@ import { createInboundMessageService } from './inboundMessages.js';
 import { normalizePhone } from './phoneLinks.js';
 import { checkStoreHealth } from './health.js';
 import { BETA_INVITE_ACTION } from './betaInvites.js';
+import { BETA_METRICS_ACTION } from './betaMetrics.js';
 import { createFeedbackService, FEEDBACK_PENDING_PATH } from './feedback.js';
 import { createPreferenceResolver } from './preferences.js';
 import { runWithCurrency } from './money.js';
@@ -85,6 +86,7 @@ export function createApp({
   accountDeletion = null,
   dataExport = null,
   betaInvites = null,
+  betaMetrics = null,
   now = () => new Date(),
   logger = console,
   newId = () => randomUUID(),
@@ -298,6 +300,14 @@ export function createApp({
           if (!betaInvites?.configured) throw new ApiError(503, 'BETA_INVITES_NOT_CONFIGURED', 'Convites indisponiveis no momento.');
           const result = await betaInvites.redeem(body);
           code = 'BETA_INVITE_REDEEMED';
+          status = 200;
+          return { status, body: result };
+        }
+        if (route === BILLING_PATH && String(body?.acao || '') === BETA_METRICS_ACTION) {
+          if (!betaMetrics?.configured) throw new ApiError(503, 'BETA_METRICS_NOT_CONFIGURED', 'Metricas indisponiveis no momento.');
+          rateLimiter.enforce('notificationsRun', 'metrics');
+          const result = await betaMetrics.compute(body);
+          code = 'BETA_METRICS';
           status = 200;
           return { status, body: result };
         }

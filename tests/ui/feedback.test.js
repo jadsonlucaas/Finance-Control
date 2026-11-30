@@ -69,3 +69,24 @@ describe('feedback do beta: painel admin', () => {
     expect(renderFeedbackAdmin({ items: [] })).toContain('Nenhum feedback aqui.');
   });
 });
+
+describe('métricas do beta: painel admin', async () => {
+  const { renderBetaMetrics } = await import('../../src/ui/admin/betaMetricsUi.js');
+  const metrics = {
+    gerado_em: '2026-12-10T12:00:00.000Z',
+    contas: { total: 3, fora_das_metricas: 2, novas_7d: 2, novas_30d: 3, beta: 1 },
+    funil: [{ etapa: 'Cadastro', contas: 3, pct: 100 }, { etapa: 'WhatsApp vinculado', contas: 1, pct: 33 }],
+    uso: { app_ativos_7d: 1, app_ativos_30d: 2, whatsapp_ativos_7d: 1, whatsapp_ativos_30d: 2, mensagens_7d: 4, mensagens_30d: 7, lancamentos_total: 3 },
+    contas_lista: [{ uid: 'ana', email: '<ana>@x.test', beta: true, criado_em: '2026-12-05T00:00:00Z', ultimo_acesso_app: '', ultimo_whatsapp: '2026-12-09', whatsapp_vinculado: true, lancamentos: 2, mensagens_30d: 5 }]
+  };
+
+  it('antes de calcular mostra só o botão; depois, números, funil e tabela', () => {
+    expect(renderBetaMetrics({})).toContain('Calcular métricas');
+    const html = renderBetaMetrics({ metrics });
+    expect(html).toContain('Contas no beta');
+    expect(html).toContain('width:33%');
+    expect(html).toContain('&lt;ana&gt;@x.test');
+    expect(html).toContain('09/12/2026');
+    expect(html).toContain('2 contas fora');
+  });
+});

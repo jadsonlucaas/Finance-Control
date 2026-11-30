@@ -2,6 +2,7 @@ import { resolveUserAdminPermissions } from '../../application/userAdmin/userAdm
 import { createUserAdminController } from './userAdminController.js';
 import { installBetaInvitesUi } from './betaInvitesUi.js';
 import { installFeedbackAdminUi } from './feedbackAdminUi.js';
+import { installBetaMetricsUi } from './betaMetricsUi.js';
 
 function defineModernFlag(fn) {
   if (typeof fn !== 'function') return fn;
@@ -135,10 +136,12 @@ export function installUserAdminActiveUi(target = globalThis, options = {}) {
   // Convites do beta: painel logo abaixo da lista de usuarios, atualizado junto.
   const betaInvites = installBetaInvitesUi(target, options.betaInvites || {});
   const feedbackAdmin = installFeedbackAdminUi(target, options.feedbackAdmin || {});
+  const betaMetrics = installBetaMetricsUi(target, options.betaMetrics || {});
   const refreshAll = () => controller.refresh().then(async (model) => {
     // Convites primeiro: o painel de feedback se posiciona logo abaixo deles.
     await betaInvites?.refresh?.().catch?.(adapter.consoleRef.error);
     feedbackAdmin?.refresh?.().catch?.(adapter.consoleRef.error);
+    betaMetrics?.refresh?.().catch?.(adapter.consoleRef.error);
     return model;
   });
   target.refreshManagedUsers = defineModernFlag(refreshAll);

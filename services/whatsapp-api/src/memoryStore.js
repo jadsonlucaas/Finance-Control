@@ -57,6 +57,26 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
     async getWhatsAppAccess(uid) {
       return { comp: clone(compAccess.get(uid)) || null, subscription: clone(subscriptions.get(uid)) || null };
     },
+    async collectBetaMetricsRows({ months = [] } = {}) {
+      const linkedUids = new Set([...links.values()].filter((link) => link.status === 'active').map((link) => link.uid));
+      return [...userProfiles.entries()].map(([uid, profile]) => {
+        const data = users.get(uid);
+        const recordsCount = data ? [...data.records.values()].filter((record) => ['saida', 'entrada'].includes(record.type)).length : 0;
+        const usage = months.map((month) => data?.usage?.get(month)).filter(Boolean).map((doc) => clone(doc));
+        return {
+          uid,
+          email: profile.email || '',
+          status: profile.status || '',
+          created_at: profile.created_at || '',
+          last_login_at: profile.last_login_at || '',
+          internal_test: accountTags.get(uid)?.internal_test === true,
+          beta: clone(betaMembers.get(uid)) || null,
+          linked: linkedUids.has(uid),
+          records: recordsCount,
+          usage
+        };
+      });
+    },
     async createFeedback(data) {
       const id = randomUUID();
       feedbackItems.set(id, clone(data));
