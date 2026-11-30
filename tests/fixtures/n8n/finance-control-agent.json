@@ -3,7 +3,7 @@
   "source": {
     "main": {
       "id": "jRpdmUjM1mpcEhT7",
-      "versionId": "bad50fb8-0d1f-4376-b384-a809965e7b36"
+      "versionId": "fae03a6c-316d-4052-8427-b4aed0fb71de"
     },
     "toolApi": {
       "id": "MQd8UCqfsnuDaX7e",
@@ -88,7 +88,7 @@
     {
       "name": "enviar_feedback",
       "rota": "feedback",
-      "parametros": "={{ JSON.stringify({ mensagem: $fromAI('mensagem', 'Relato do usuario com as palavras dele: o problema, a sugestao, a duvida ou o elogio', 'string'), tipo: $fromAI('tipo', 'problema, sugestao, duvida ou elogio', 'string', 'problema') }) }}"
+      "parametros": "={{ JSON.stringify({ mensagem: $fromAI('mensagem', 'Relato do usuario com as palavras dele: o problema, a sugestao, a duvida ou o elogio. Vazio se ele ainda nao contou', 'string', ''), tipo: $fromAI('tipo', 'problema, sugestao, duvida ou elogio', 'string', 'problema') }) }}"
     }
   ],
   "toolApi": {

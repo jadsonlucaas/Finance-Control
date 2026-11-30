@@ -44,11 +44,14 @@ describe('whatsapp-api: feedback do beta', () => {
     expect(store._listFeedback()[1]).toMatchObject({ uid: 'eva', kind: 'sugestao', locale: 'es-ES' });
   });
 
-  it('recusa mensagem vazia', async () => {
-    const { whatsapp } = setup();
-    const res = await whatsapp({ mensagem: ' ' });
-    expect(res.status).toBe(400);
-    expect(res.body.erro.codigo).toBe('FEEDBACK_EMPTY');
+  it('sem o relato não grava nada e pede para a pessoa contar, no idioma dela', async () => {
+    const { store, whatsapp } = setup();
+    const res = await whatsapp({ mensagem: ' ', tipo: 'sugestao' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ resultado: 'feedback_sem_mensagem', resposta_usuario: expect.stringMatching(/^Claro! Me conte/) });
+    const es = await whatsapp({}, PHONE_ES);
+    expect(es.body.resposta_usuario).toMatch(/^¡Claro! Cuéntame/);
+    expect(store._listFeedback()).toHaveLength(0);
   });
 
   it('pendentes exige chave, devolve os novos uma vez so e sem telefone', async () => {
