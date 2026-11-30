@@ -7,6 +7,7 @@ import { createFirebaseService } from './firebase.js';
 import { createUserAdminService } from './userAdmin.js';
 import { createWhatsAppLinkService } from './whatsappLink.js';
 import { createWhatsAppAccessService } from './whatsappAccess.js';
+import { createAccountTagsService } from './accountTags.js';
 import { installUserPreferencesRuntime } from './userPreferencesRuntime.js';
 import { browserLocaleContext, suggestPreferences } from '../core/userPreferences.js';
 import { createAccountOnboardingService, PLAN_CHOICE_STORAGE_KEY, validateSignupDetails } from './accountOnboarding.js';
@@ -60,6 +61,8 @@ export function installFirebaseServices({ target = window, config } = {}) {
   target.whatsappAccessSdk = createWhatsAppAccessService(db, auditService);
   // Alias neutro de canal para o painel de usuarios.
   target.assistantAccessSdk = target.whatsappAccessSdk;
+  // Contas internas de teste (ficam fora das metricas do beta).
+  target.accountTagsSdk = createAccountTagsService(db, auditService);
   target.__financeWhatsAppConfig = Object.freeze({
     botNumber: String(import.meta.env?.VITE_WHATSAPP_BOT_NUMBER || '').trim()
   });

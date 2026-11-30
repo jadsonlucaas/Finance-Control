@@ -41,6 +41,7 @@ function normalizeUser(user = {}) {
     roleLabel: getAccountRoleLabel(role),
     statusLabel: getAccountStatusLabel(status),
     assistantComp: user.assistantComp === true,
+    internalTest: user.internalTest === true,
     usage: normalizeUsage(user.usage)
   };
 }

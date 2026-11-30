@@ -42,6 +42,7 @@ export function createUserAdminController({
     model: null,
     lastItems: [],
     compGrants: {},
+    accountTags: {},
     usage: {}
   };
 
@@ -61,6 +62,7 @@ export function createUserAdminController({
     return items.map((user) => ({
       ...user,
       assistantComp: state.compGrants[user.uid]?.status === 'active',
+      internalTest: state.accountTags[user.uid]?.internal_test === true,
       usage: state.usage[user.uid] || null
     }));
   }
@@ -69,6 +71,16 @@ export function createUserAdminController({
     if (typeof readSource.listAssistantComps !== 'function') return;
     try {
       state.compGrants = (await readSource.listAssistantComps()) || {};
+    } catch (error) {
+      consoleRef.error?.(error);
+    }
+  }
+
+  // Contas internas de teste (Etapa 7): falha aqui nao impede a lista.
+  async function loadAccountTags() {
+    if (typeof readSource.listAccountTags !== 'function') return;
+    try {
+      state.accountTags = (await readSource.listAccountTags()) || {};
     } catch (error) {
       consoleRef.error?.(error);
     }
@@ -123,7 +135,7 @@ export function createUserAdminController({
         }
       }));
       state.lastItems = result.items;
-      await Promise.all([loadCompGrants(), loadUsage(result.items)]);
+      await Promise.all([loadCompGrants(), loadAccountTags(), loadUsage(result.items)]);
       return renderFromItems(result.items, result.pageInfo);
     } catch (error) {
       consoleRef.error?.(error);
@@ -182,6 +194,29 @@ export function createUserAdminController({
     }
   }
 
+  async function setInternalTest(uid, internalTest) {
+    const target = state.lastItems.find((user) => String(user.uid) === String(uid));
+    if (!target || state.pendingActions[uid] || typeof actions.setInternalTest !== 'function') {
+      return { isOk: false, code: 'USER_ADMIN_ACTION_IGNORED' };
+    }
+    try {
+      state.pendingActions = { ...state.pendingActions, [uid]: true };
+      renderFromItems(state.lastItems);
+      await actions.setInternalTest(uid, internalTest, { targetEmail: target.email || '' });
+      await refresh();
+      notify?.(internalTest ? 'Conta marcada como teste interno (fora das métricas do beta).' : 'Conta voltou a contar nas métricas do beta.');
+      return { isOk: true };
+    } catch (error) {
+      consoleRef.error?.(error);
+      notify?.('Erro ao atualizar a marca de teste interno', true);
+      return renderFromItems(state.lastItems, null, 'Falha ao atualizar a marca de teste interno.');
+    } finally {
+      const { [uid]: _removed, ...rest } = state.pendingActions;
+      state.pendingActions = rest;
+      renderFromItems(state.lastItems);
+    }
+  }
+
   async function deleteUser(uid) {
     const target = state.lastItems.find((user) => String(user.uid) === String(uid));
     if (!target || state.pendingActions[uid] || typeof actions.deleteUser !== 'function') {
@@ -219,6 +254,7 @@ export function createUserAdminController({
   return {
     refresh,
     setAssistantComp,
+    setInternalTest,
     deleteUser,
     setRole: (uid, role) => update(uid, { role }),
     setStatus: (uid, status) => update(uid, { status }),

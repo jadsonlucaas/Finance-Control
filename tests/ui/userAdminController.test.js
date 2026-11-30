@@ -144,4 +144,39 @@ describe('createUserAdminController', () => {
     await controller.setAssistantComp('juan', false);
     expect(controller.getState().model.users.find((user) => user.uid === 'juan').assistantComp).toBe(false);
   });
+
+  it('marca e desmarca conta de teste interno (fora das metricas do beta)', async () => {
+    let tags = { juan: { internal_test: false } };
+    const setInternalTest = vi.fn(async (uid, value) => {
+      tags = { ...tags, [uid]: { internal_test: value } };
+    });
+    const notify = vi.fn();
+    const controller = createUserAdminController({
+      document: {},
+      presenter: { render: vi.fn() },
+      readSource: {
+        listUsers: vi.fn(async () => [
+          { uid: 'admin-a', email: 'admin@example.test', role: 'owner', status: 'active' },
+          { uid: 'juan', email: 'juan@example.test', role: 'user', status: 'active' }
+        ]),
+        listAccountTags: vi.fn(async () => tags)
+      },
+      actions: { updateUser: vi.fn(), setInternalTest },
+      authContext: () => ({ currentUser: { uid: 'admin-a' }, profile: { uid: 'admin-a', role: 'owner', status: 'active' } }),
+      confirm: () => true,
+      notify,
+      consoleRef: { error: vi.fn() }
+    });
+
+    const model = await controller.refresh();
+    expect(model.users.every((user) => user.internalTest === false)).toBe(true);
+
+    await controller.setInternalTest('juan', true);
+    expect(setInternalTest).toHaveBeenCalledWith('juan', true, { targetEmail: 'juan@example.test' });
+    expect(controller.getState().model.users.find((user) => user.uid === 'juan').internalTest).toBe(true);
+
+    await controller.setInternalTest('juan', false);
+    expect(controller.getState().model.users.find((user) => user.uid === 'juan').internalTest).toBe(false);
+    expect(await controller.setInternalTest('ninguem', true)).toMatchObject({ isOk: false });
+  });
 });

@@ -26,6 +26,7 @@ function createUserAdminWebAdapter(target = globalThis) {
     readSource: {
       listUsers: (query = {}) => target.userAdminSdk?.listUsers?.(query) || [],
       listAssistantComps: () => target.assistantAccessSdk?.listCompGrants?.() || {},
+      listAccountTags: () => target.accountTagsSdk?.listTags?.() || {},
       listUsage: (uids) => target.userAdminSdk?.listUsage?.(uids) || {}
     },
     actions: {
@@ -35,6 +36,11 @@ function createUserAdminWebAdapter(target = globalThis) {
         const sdk = target.assistantAccessSdk;
         if (!sdk) throw new Error('ASSISTANT_ACCESS_SERVICE_UNAVAILABLE');
         return active ? sdk.grantComp(adminUid, uid, options) : sdk.revokeComp(adminUid, uid, options);
+      },
+      setInternalTest: (uid, internalTest, options = {}) => {
+        const sdk = target.accountTagsSdk;
+        if (!sdk) throw new Error('ACCOUNT_TAGS_SERVICE_UNAVAILABLE');
+        return sdk.setInternalTest(getCurrentUser(target)?.uid || '', uid, internalTest, options);
       },
       deleteUser: (uid, confirmacao) => {
         const sdk = target.accountDeletionSdk;
@@ -95,6 +101,12 @@ function bindUserAdminActions(target, controller) {
     if (!button) return;
     event.preventDefault();
     controller.setAssistantComp(button.dataset.setAssistantComp, button.dataset.assistantComp === 'on');
+  });
+  documentRef.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-set-internal-test]');
+    if (!button) return;
+    event.preventDefault();
+    controller.setInternalTest(button.dataset.setInternalTest, button.dataset.internalTest === 'on');
   });
   documentRef.addEventListener('click', (event) => {
     const button = event.target.closest?.('[data-delete-managed-user]');

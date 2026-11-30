@@ -32,3 +32,45 @@ describe('brand', () => {
     expect(appTitle.textContent).toBe('Control Financiero');
   });
 });
+
+describe('brand: selo do canal (beta/dev)', async () => {
+  const { applyAppChannel, resolveAppChannel } = await import('../../src/core/brand.js');
+
+  it('VITE_APP_CHANNEL manda; local-e2e e staging viram dev; produção sem canal não tem selo', () => {
+    expect(resolveAppChannel({ VITE_APP_CHANNEL: ' Beta ' })).toBe('beta');
+    expect(resolveAppChannel({ VITE_APP_CHANNEL: 'dev', VITE_FINANCE_ENV: 'production' })).toBe('dev');
+    expect(resolveAppChannel({ VITE_FINANCE_ENV: 'local-e2e' })).toBe('dev');
+    expect(resolveAppChannel({ VITE_FINANCE_ENV: 'staging' })).toBe('dev');
+    expect(resolveAppChannel({ VITE_FINANCE_ENV: 'production' })).toBe('');
+    expect(resolveAppChannel({ VITE_APP_CHANNEL: 'qualquer' })).toBe('');
+  });
+
+  it('coloca um selo único ao lado do título e tira quando não há canal', () => {
+    let badge = null;
+    const title = {
+      insertAdjacentElement: vi.fn((where, element) => { badge = element; })
+    };
+    const target = {
+      document: {
+        documentElement: { dataset: {} },
+        getElementById: (id) => (id === 'app-title' ? title : null),
+        querySelector: () => badge,
+        createElement: () => ({
+          setAttribute(name, value) { this[name] = value; },
+          remove: vi.fn(() => { badge = null; })
+        })
+      }
+    };
+    applyAppChannel(target, 'beta');
+    applyAppChannel(target, 'beta');
+    expect(title.insertAdjacentElement).toHaveBeenCalledTimes(1);
+    expect(title.insertAdjacentElement.mock.calls[0][0]).toBe('afterend');
+    expect(badge.textContent).toBe('Beta');
+    expect(badge['data-app-channel-badge']).toBe('beta');
+    expect(target.document.documentElement.dataset.appChannel).toBe('beta');
+
+    applyAppChannel(target, '');
+    expect(badge).toBeNull();
+    expect(target.document.documentElement.dataset.appChannel).toBeUndefined();
+  });
+});

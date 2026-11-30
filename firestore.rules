@@ -856,6 +856,20 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Marcas internas de conta (Etapa 7, beta): so admin ativo le e grava.
+    // internal_test = conta da equipe usada para testes; fica fora das metricas do beta.
+    match /account_tags/{uid} {
+      allow read: if isAdmin() && isActiveUser();
+      allow create, update: if isAdmin() && isActiveUser()
+        && request.resource.data.keys().hasOnly(['uid', 'internal_test', 'updated_by', 'updated_at'])
+        && request.resource.data.uid == uid
+        && request.resource.data.internal_test is bool
+        && request.resource.data.updated_by == request.auth.uid
+        && request.resource.data.updated_at == request.time
+        && userProfileExists(uid);
+      allow delete: if false;
+    }
+
     // Dados do cadastro para checkout e WhatsApp, mais preferencias opcionais de idioma/moeda/fuso:
     // so o proprio usuario grava; admin ativo le.
     function isValidOnboardingDetails(uid) {

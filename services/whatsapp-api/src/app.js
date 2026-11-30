@@ -87,6 +87,8 @@ export function createApp({
   newId = () => randomUUID(),
   rateLimiter = createRateLimiter(),
   healthTimeoutMs = 5000,
+  // Canal desta instancia (beta|dev|producao), exibido no /internal/health.
+  channel = 'beta',
   preferenceResolver = null,
   notificationTemplates = {},
   dailyLimits = undefined,
@@ -251,7 +253,7 @@ export function createApp({
         const result = await checkStoreHealth(store, { timeoutMs: healthTimeoutMs });
         code = result.ok ? 'OK' : 'STORE_UNAVAILABLE';
         status = result.ok ? 200 : 503;
-        return { status, body: result };
+        return { status, body: { ...result, canal: channel } };
       }
       if (route === NOTIFICATIONS_PENDING_PATH || route === NOTIFICATIONS_RESULT_PATH) {
         if (method !== 'POST') throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Use POST.');

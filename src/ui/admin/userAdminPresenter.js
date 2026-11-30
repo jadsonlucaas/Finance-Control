@@ -71,6 +71,13 @@ function renderAssistantCompButton(user) {
   return `<button data-set-assistant-comp="${escapeHtml(user.uid)}" data-assistant-comp="${active ? 'off' : 'on'}" class="${BUTTON_BASE} ${style}" title="Acesso ao assistente sem assinatura" ${disabledAttr(!user.actions.assistantComp)}>${label}</button>`;
 }
 
+function renderInternalTestButton(user) {
+  const active = user.internalTest === true;
+  const label = active ? 'Contar nas métricas' : 'Teste interno';
+  const title = active ? 'Volta a contar esta conta nas métricas do beta' : 'Conta da equipe usada para testes: fica fora das métricas do beta';
+  return `<button data-set-internal-test="${escapeHtml(user.uid)}" data-internal-test="${active ? 'off' : 'on'}" class="${BUTTON_BASE} bg-surfaceLight text-textSecondary hover:bg-surface" title="${title}" ${disabledAttr(user.actions.loading)}>${label}</button>`;
+}
+
 function renderUsage(user) {
   const usage = user.usage;
   if (!usage) return '<div class="text-xs text-textSecondary mt-1" data-admin-user-usage>Consumo no mês: sem uso do assistente</div>';
@@ -97,6 +104,7 @@ function renderUser(user) {
             <span class="px-2 py-1 rounded-full text-[11px] font-semibold ${roleClass(user.role)}">${escapeHtml(user.roleLabel)}</span>
             <span class="px-2 py-1 rounded-full text-[11px] font-semibold ${statusClass(user.status)}">${escapeHtml(user.statusLabel)}</span>
             ${user.assistantComp ? '<span class="px-2 py-1 rounded-full text-[11px] font-semibold bg-success/10 text-success" data-admin-user-assistant-comp>Assistente: cortesia</span>' : ''}
+            ${user.internalTest ? '<span class="px-2 py-1 rounded-full text-[11px] font-semibold bg-warn/10 text-warn" data-admin-user-internal-test>Teste interno</span>' : ''}
             ${user.actions.self ? '<span class="px-2 py-1 rounded-full text-[11px] font-semibold bg-surface text-textSecondary border border-surfaceLight">Você</span>' : ''}
             ${user.actions.loading ? '<span class="px-2 py-1 rounded-full text-[11px] font-semibold bg-surface text-textSecondary border border-surfaceLight">Atualizando</span>' : ''}
           </div>
@@ -107,6 +115,7 @@ function renderUser(user) {
           ${approve}
           ${statusButton}
           ${renderAssistantCompButton(user)}
+          ${renderInternalTestButton(user)}
           ${user.actions.remove ? `<button data-delete-managed-user="${escapeHtml(user.uid)}" class="${BUTTON_BASE} bg-danger/10 text-danger hover:bg-danger hover:text-white" title="Apaga a conta e todos os dados, sem volta" ${disabledAttr(disabled)}>Excluir</button>` : ''}
         </div>
       </div>
