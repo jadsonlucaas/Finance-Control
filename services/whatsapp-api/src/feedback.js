@@ -36,6 +36,12 @@ export function buildWhatsAppFeedback({ uid, body, prefs = {}, now }) {
   };
 }
 
+export function feedbackAskReply(locale) {
+  return locale === 'es-ES'
+    ? '¡Claro! Cuéntame en un mensaje qué pasó o cuál es tu sugerencia y lo envío al equipo.'
+    : 'Claro! Me conte em uma mensagem o que aconteceu ou qual é a sua sugestão, que eu envio para a equipe.';
+}
+
 export function feedbackReply(locale) {
   return locale === 'es-ES'
     ? 'Gracias. Tu mensaje llegó al equipo y te responderemos por aquí si hace falta.'
@@ -61,6 +67,11 @@ export function createFeedbackService({ store, now = () => new Date() } = {}) {
 
   async function fromWhatsApp(uid, body, prefs) {
     if (!configured) throw new ApiError(503, 'FEEDBACK_NOT_CONFIGURED', 'Feedback indisponivel no momento.');
+    // O agente as vezes chama a ferramenta antes de o usuario contar o que houve
+    // ("quero mandar uma sugestao"): nada e gravado e a resposta pede o relato.
+    if (String(body?.mensagem || '').replace(/\s+/g, ' ').trim().length < 3) {
+      return { resultado: 'feedback_sem_mensagem', resposta_usuario: feedbackAskReply(prefs?.locale) };
+    }
     const data = buildWhatsAppFeedback({ uid, body, prefs, now: now() });
     const id = await store.createFeedback(data);
     return { resultado: 'feedback_registrado', id, resposta_usuario: feedbackReply(data.locale) };
