@@ -60,13 +60,13 @@ export function evaluateAccess({ comp = null, subscription = null } = {}, { phon
   return { allowed: false, source: status ? 'stripe' : 'none', status: status || 'none' };
 }
 
-export function createAccessPolicy({ store, mode = 'open' } = {}) {
+export function createAccessPolicy({ store, mode = 'open', now = () => new Date() } = {}) {
   const accessMode = normalizeAccessMode(mode);
 
   async function check(uid, { phone = '' } = {}) {
     if (accessMode !== 'entitlement') return { allowed: true, source: 'open', status: 'open' };
     if (typeof store?.getWhatsAppAccess !== 'function') throw new Error('Store sem getWhatsAppAccess.');
-    return evaluateAccess(await store.getWhatsAppAccess(uid), { phone });
+    return evaluateAccess(await store.getWhatsAppAccess(uid), { phone, nowMs: new Date(now()).getTime() });
   }
 
   async function assert(uid, options) {

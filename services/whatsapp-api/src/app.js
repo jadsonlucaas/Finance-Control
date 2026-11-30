@@ -102,7 +102,7 @@ export function createApp({
   readTimeoutMs = DEFAULT_READ_TIMEOUT_MS
 }) {
   if (!store || !resolver) throw new Error('createApp requer store e resolver.');
-  const access = createAccessPolicy({ store, mode: accessMode });
+  const access = createAccessPolicy({ store, mode: accessMode, now });
   const actions = createActionService({ store, now, newId });
   const preferences = preferenceResolver || createPreferenceResolver({ store, logger });
   const feedback = createFeedbackService({ store, now });
