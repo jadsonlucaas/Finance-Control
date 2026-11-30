@@ -19,7 +19,6 @@ export const MESSAGE_PATTERNS = Object.freeze([
 ]);
 
 export const MESSAGE_MESSAGES = Object.freeze({
-  'Versão de testes: pode mudar e ter falhas. Envie seu feedback.': 'Versión de pruebas: puede cambiar y tener fallos. Envía tus comentarios.',
   // --- Planos e assinatura ---
   'Escolha seu plano': 'Elige tu plan',
   'Você pode mudar depois em Configurações.': 'Puedes cambiarlo después en Ajustes.',

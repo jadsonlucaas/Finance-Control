@@ -34,6 +34,7 @@ export const ACCOUNT_DATA_LOCATIONS = Object.freeze([
   'whatsapp_link_codes (owner_uid)',
   'whatsapp_link_attempts/{hash do telefone}',
   'whatsapp_comp_access/{uid}',
+  'beta_members/{uid} (convite do beta usado) e account_tags/{uid} (marca de teste interno)',
   'billing_subscriptions/{uid}',
   'billing_customers (uid)',
   'billing_stripe_subscriptions (customer_id)',

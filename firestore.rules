@@ -640,7 +640,8 @@ service cloud.firestore {
       let compPath = /databases/$(database)/documents/whatsapp_comp_access/$(uid);
       let subscriptionPath = /databases/$(database)/documents/billing_subscriptions/$(uid);
       return isAdmin()
-        || (exists(compPath) && get(compPath).data.get('status', '') == 'active')
+        || (exists(compPath) && get(compPath).data.get('status', '') == 'active'
+          && (get(compPath).data.get('expires_at', null) == null || get(compPath).data.expires_at > request.time))
         || (exists(subscriptionPath) && get(subscriptionPath).data.get('status', '') in ['trialing', 'active', 'past_due']);
     }
 
@@ -868,6 +869,39 @@ service cloud.firestore {
         && request.resource.data.updated_at == request.time
         && userProfileExists(uid);
       allow delete: if false;
+    }
+
+    // Convites do beta (Etapa 7): admin ativo cria e desativa; so o servidor (Admin SDK) conta usos
+    // e resgata. O codigo e o id do documento; usuario comum nao le convites.
+    match /beta_invites/{code} {
+      allow read: if isAdmin() && isActiveUser();
+      allow create: if isAdmin() && isActiveUser()
+        && code.matches('^BETA-[A-Z2-9]{4}-[A-Z2-9]{4}$')
+        && request.resource.data.keys().hasOnly(['code', 'label', 'status', 'max_uses', 'uses', 'premium_days', 'expires_at', 'created_by', 'created_at'])
+        && request.resource.data.code == code
+        && request.resource.data.label is string && request.resource.data.label.size() <= 60
+        && request.resource.data.status == 'active'
+        && request.resource.data.max_uses is int && request.resource.data.max_uses >= 1 && request.resource.data.max_uses <= 100
+        && request.resource.data.uses == 0
+        && request.resource.data.premium_days is int && request.resource.data.premium_days >= 1 && request.resource.data.premium_days <= 365
+        && request.resource.data.expires_at is timestamp
+        && request.resource.data.expires_at > request.time
+        && request.resource.data.expires_at < request.time + duration.value(366, 'd')
+        && request.resource.data.created_by == request.auth.uid
+        && request.resource.data.created_at == request.time;
+      allow update: if isAdmin() && isActiveUser()
+        && resource.data.status == 'active'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'disabled_by', 'disabled_at'])
+        && request.resource.data.status == 'disabled'
+        && request.resource.data.disabled_by == request.auth.uid
+        && request.resource.data.disabled_at == request.time;
+      allow delete: if false;
+    }
+
+    // Quem entrou pelo convite do beta e ate quando vale: gravado so pelo servidor.
+    match /beta_members/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || (isAdmin() && isActiveUser()));
+      allow write: if false;
     }
 
     // Dados do cadastro para checkout e WhatsApp, mais preferencias opcionais de idioma/moeda/fuso:

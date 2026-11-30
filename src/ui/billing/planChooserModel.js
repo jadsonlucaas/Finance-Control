@@ -77,6 +77,23 @@ function detailsForm(details = {}) {
     </div>`;
 }
 
+function formatDay(iso) {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return '';
+  return date.toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+}
+
+function inviteForm(state, busy) {
+  return `<div class="mt-4 rounded-xl border border-dashed border-surfaceLight p-4" data-plan-invite>
+      <h3 class="font-semibold text-sm text-textPrimary">Tem um convite do beta?</h3>
+      <p class="text-xs text-textSecondary mt-1">O convite libera o Premium sem cobrança por um período.</p>
+      <div class="flex flex-col sm:flex-row gap-2 mt-3">
+        <input data-plan-field="invite" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="BETA-XXXX-XXXX" aria-label="Código do convite" class="${INPUT} font-mono" value="${escapeHtml(state.inviteCode || '')}">
+        <button type="button" data-plan-action="invite" class="${BUTTON_PRIMARY} sm:w-auto whitespace-nowrap" ${busy}>${state.pending === 'invite' ? 'Conferindo…' : 'Usar convite'}</button>
+      </div>
+    </div>`;
+}
+
 /** HTML do modal. state: { open, loading, pending, details, error, mode: 'choose'|'success'|'canceled' } */
 export function renderPlanChooser(state = {}) {
   if (!state.open) return '';
@@ -86,6 +103,14 @@ export function renderPlanChooser(state = {}) {
   if (state.mode === 'success') {
     content = `<h2 class="text-lg font-bold text-textPrimary">Premium ativado</h2>
       <p class="text-sm text-textSecondary mt-2">Seu teste grátis de 7 dias começou. A confirmação do Stripe pode levar alguns segundos para aparecer em Configurações → WhatsApp.</p>
+      <p class="text-sm text-textSecondary mt-2">Próximo passo: em Configurações → WhatsApp, clique em <strong>Gerar código</strong> e envie o código pelo seu WhatsApp principal.</p>
+      <div class="grid gap-2 mt-4">
+        <button type="button" data-plan-action="go-whatsapp" class="${BUTTON_PRIMARY}">Vincular meu WhatsApp</button>
+        <button type="button" data-plan-action="close" class="${BUTTON_SECONDARY}">Agora não</button>
+      </div>`;
+  } else if (state.mode === 'invite_success') {
+    content = `<h2 class="text-lg font-bold text-textPrimary">Bem-vindo ao beta</h2>
+      <p class="text-sm text-textSecondary mt-2">Seu convite liberou o Premium sem cobrança até <strong data-plan-premium-until>${escapeHtml(formatDay(state.premiumUntil))}</strong>.</p>
       <p class="text-sm text-textSecondary mt-2">Próximo passo: em Configurações → WhatsApp, clique em <strong>Gerar código</strong> e envie o código pelo seu WhatsApp principal.</p>
       <div class="grid gap-2 mt-4">
         <button type="button" data-plan-action="go-whatsapp" class="${BUTTON_PRIMARY}">Vincular meu WhatsApp</button>
@@ -133,10 +158,12 @@ export function renderPlanChooser(state = {}) {
             <li>Parcelamentos e importação de planilhas</li>
             <li>Planner e relatório em PDF</li>
           </ul>
-          ${needsDetails ? detailsForm(state.draft || state.details) : ''}
-          <button type="button" data-plan-action="premium" class="${BUTTON_PRIMARY} mt-4" ${busy || (state.loading ? 'disabled' : '')}>${state.pending ? 'Abrindo o Stripe…' : 'Testar 7 dias grátis'}</button>
+          ${state.inviteOnly
+    ? '<p class="text-xs text-textSecondary mt-4" data-plan-invite-only>No beta, o Premium é liberado por convite, sem cobrança.</p>'
+    : `${needsDetails ? detailsForm(state.draft || state.details) : ''}
+          <button type="button" data-plan-action="premium" class="${BUTTON_PRIMARY} mt-4" ${busy || (state.loading ? 'disabled' : '')}>${state.pending ? 'Abrindo o Stripe…' : 'Testar 7 dias grátis'}</button>`}
         </div>
-      </div>${error}`;
+      </div>${state.invitesEnabled ? inviteForm(state, busy) : ''}${error}`;
   }
   return `<div class="fixed inset-0 z-[90] bg-black/60 flex items-center justify-center p-4" data-plan-chooser role="dialog" aria-modal="true">
       <div class="bg-surface rounded-2xl border border-surfaceLight w-full max-w-xl max-h-[90vh] overflow-y-auto p-5">${content}</div>
@@ -150,12 +177,13 @@ export function renderPlanChooser(state = {}) {
  * - validate: validateSignupDetails
  * - getUid, navigate(url), render(state), readForm() -> {name, country, phone, consent}
  */
-export function createPlanChooserModel({ onboarding, billing, validate, getUid, navigate, render, readForm = () => ({}), onClose = () => {} }) {
+export function createPlanChooserModel({ onboarding, billing, validate, getUid, navigate, render, readForm = () => ({}), onClose = () => {}, invites = null, inviteOnly = false, pendingInvite = () => '', onInviteRedeemed = () => {} }) {
   let state = { open: false };
+  const inviteFlags = () => ({ invitesEnabled: Boolean(invites?.redeem), inviteOnly: Boolean(inviteOnly && invites?.redeem) });
   const set = (next) => { state = next; render(state); };
 
   async function open({ mode = 'choose', waitFor = null, reason = '' } = {}) {
-    set({ open: true, mode, reason, loading: true, pending: false, details: null, error: '' });
+    set({ open: true, mode, reason, loading: true, pending: false, details: null, error: '', inviteCode: pendingInvite() || '', ...inviteFlags() });
     let details = null;
     try {
       // Logo apos o cadastro, espera os dados do cadastro serem gravados.
@@ -215,10 +243,29 @@ export function createPlanChooserModel({ onboarding, billing, validate, getUid, 
     return state;
   }
 
+  async function redeemInvite() {
+    if (state.pending || !invites?.redeem) return state;
+    const code = String(readForm().invite ?? state.inviteCode ?? '').trim();
+    if (!code) {
+      set({ ...state, error: 'Digite o código do convite.' });
+      return state;
+    }
+    set({ ...state, inviteCode: code, pending: 'invite', error: '' });
+    try {
+      const result = await invites.redeem(code);
+      set({ ...state, mode: 'invite_success', pending: false, premiumUntil: result?.premium_ate || '' });
+      onInviteRedeemed(result);
+    } catch (error) {
+      set({ ...state, pending: false, error: invites.errorMessage?.(error) || 'Não foi possível usar o convite agora. Tente de novo.' });
+    }
+    return state;
+  }
+
   return {
     open,
     close,
     choosePremium,
+    redeemInvite,
     chooseFree: close,
     getState: () => state
   };

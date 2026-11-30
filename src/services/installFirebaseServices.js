@@ -8,6 +8,7 @@ import { createUserAdminService } from './userAdmin.js';
 import { createWhatsAppLinkService } from './whatsappLink.js';
 import { createWhatsAppAccessService } from './whatsappAccess.js';
 import { createAccountTagsService } from './accountTags.js';
+import { createBetaInvitesService } from './betaInvites.js';
 import { installUserPreferencesRuntime } from './userPreferencesRuntime.js';
 import { browserLocaleContext, suggestPreferences } from '../core/userPreferences.js';
 import { createAccountOnboardingService, PLAN_CHOICE_STORAGE_KEY, validateSignupDetails } from './accountOnboarding.js';
@@ -71,6 +72,8 @@ export function installFirebaseServices({ target = window, config } = {}) {
     endpoint: String(import.meta.env?.VITE_BILLING_API_URL || '').trim(),
     getIdToken: () => (auth.currentUser ? auth.currentUser.getIdToken() : Promise.reject(Object.assign(new Error('AUTH_INVALID'), { code: 'AUTH_INVALID' })))
   });
+  // Convites do beta: admin cria/desativa; resgate vai pelo mesmo endpoint do checkout.
+  target.betaInvitesSdk = createBetaInvitesService(db, { billing: target.billingCheckoutSdk, auditService });
   // Exclusao definitiva de conta: mesmo endpoint do checkout, feita pelo servidor.
   target.accountDeletionSdk = createAccountDeletionService({
     endpoint: String(import.meta.env?.VITE_BILLING_API_URL || '').trim(),

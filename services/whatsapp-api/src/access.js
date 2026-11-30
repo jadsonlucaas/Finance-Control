@@ -39,8 +39,17 @@ export function normalizeAccessMode(value) {
  * informado no pagamento e o numero principal: outro numero vinculado a mesma conta nao usa o Premium.
  * A cortesia do admin nao depende de telefone.
  */
-export function evaluateAccess({ comp = null, subscription = null } = {}, { phone = '' } = {}) {
-  if (comp?.status === 'active') return { allowed: true, source: 'comp', status: 'active' };
+// Cortesia com prazo (convite do beta): expires_at no passado = sem cortesia.
+export function isCompActive(comp, nowMs = Date.now()) {
+  if (comp?.status !== 'active') return false;
+  const expires = comp.expires_at;
+  if (!expires) return true;
+  const ms = typeof expires.toMillis === 'function' ? expires.toMillis() : new Date(expires).getTime();
+  return !(ms <= nowMs);
+}
+
+export function evaluateAccess({ comp = null, subscription = null } = {}, { phone = '', nowMs = Date.now() } = {}) {
+  if (isCompActive(comp, nowMs)) return { allowed: true, source: 'comp', status: 'active' };
   const status = String(subscription?.status || '');
   if (status && SUBSCRIPTION_ALLOWED_STATUSES.includes(status)) {
     const principal = normalizePhone(subscription.phone);

@@ -10,6 +10,7 @@ import { createRateLimiter, hashKey } from './rateLimit.js';
 import { createInboundMessageService } from './inboundMessages.js';
 import { normalizePhone } from './phoneLinks.js';
 import { checkStoreHealth } from './health.js';
+import { BETA_INVITE_ACTION } from './betaInvites.js';
 import { createPreferenceResolver } from './preferences.js';
 import { runWithCurrency } from './money.js';
 import { buildOrcamento, defineBudget } from './budgets.js';
@@ -82,6 +83,7 @@ export function createApp({
   checkout = null,
   accountDeletion = null,
   dataExport = null,
+  betaInvites = null,
   now = () => new Date(),
   logger = console,
   newId = () => randomUUID(),
@@ -281,6 +283,13 @@ export function createApp({
           if (!accountDeletion?.configured) throw new ApiError(503, 'ACCOUNT_DELETION_NOT_CONFIGURED', 'Exclusao de conta indisponivel no momento.');
           const result = await accountDeletion[deletion](body);
           code = 'ACCOUNT_DELETED';
+          status = 200;
+          return { status, body: result };
+        }
+        if (route === BILLING_PATH && String(body?.acao || '') === BETA_INVITE_ACTION) {
+          if (!betaInvites?.configured) throw new ApiError(503, 'BETA_INVITES_NOT_CONFIGURED', 'Convites indisponiveis no momento.');
+          const result = await betaInvites.redeem(body);
+          code = 'BETA_INVITE_REDEEMED';
           status = 200;
           return { status, body: result };
         }

@@ -1,4 +1,5 @@
 import { toMillis } from './links.js';
+import { decideRedemption } from './betaInvites.js';
 import { hashPhone } from './phoneLinks.js';
 import { buildRecentRecordQueries, mergeRecordSets } from '../../../src/core/recordsHistoryWindow.js';
 
@@ -16,6 +17,9 @@ export function createFirestoreStore(db) {
   const links = db.collection('whatsapp_links');
   const linkAttempts = db.collection('whatsapp_link_attempts');
   const compAccess = db.collection('whatsapp_comp_access');
+  const betaInvites = db.collection('beta_invites');
+  const betaMembers = db.collection('beta_members');
+  const accountTags = db.collection('account_tags');
   const subscriptions = db.collection('billing_subscriptions');
   const billingEvents = db.collection('billing_webhook_events');
   const inboundMessages = db.collection('whatsapp_inbound_messages');
@@ -122,6 +126,8 @@ export function createFirestoreStore(db) {
       await deleteQuery('whatsapp_link_codes', linkCodes.where('owner_uid', '==', uid));
       for (const key of phoneKeys) await deleteDoc('whatsapp_link_attempts', linkAttempts.doc(key));
       await deleteDoc('whatsapp_comp_access', compAccess.doc(uid));
+      await deleteDoc('beta_members', betaMembers.doc(uid));
+      await deleteDoc('account_tags', accountTags.doc(uid));
       await deleteDoc('user_onboarding', onboardingCol.doc(uid));
       // Preferencias de notificacao + historico de consentimento (subcolecao consent_events).
       const notificationRef = db.collection('notification_settings').doc(uid);
@@ -184,6 +190,8 @@ export function createFirestoreStore(db) {
         check('notification_deliveries', notificationDeliveries.where('uid', '==', uid).limit(1).get()),
         check('notification_messages', notificationMessages.where('uid', '==', uid).limit(1).get()),
         check('whatsapp_comp_access', compAccess.doc(uid).get()),
+        check('beta_members', betaMembers.doc(uid).get()),
+        check('account_tags', accountTags.doc(uid).get()),
         check('billing_subscriptions', subscriptions.doc(uid).get()),
         check('whatsapp_links', links.where('uid', '==', uid).limit(1).get()),
         check('whatsapp_link_codes', linkCodes.where('owner_uid', '==', uid).limit(1).get()),
@@ -209,7 +217,7 @@ export function createFirestoreStore(db) {
       const [profile, subcollections] = await Promise.all([readData(userDoc(uid)), userDoc(uid).listCollections()]);
       const conta = {};
       for (const sub of subcollections) conta[sub.id] = docs(await sub.get());
-      const [onboarding, notificacoes, aceites, estadoAlertas, entregas, mensagens, vinculos, cortesia, assinatura] = await Promise.all([
+      const [onboarding, notificacoes, aceites, estadoAlertas, entregas, mensagens, vinculos, cortesia, assinatura, beta] = await Promise.all([
         readData(onboardingCol.doc(uid)),
         withSub(db.collection('notification_settings').doc(uid), 'consent_events'),
         withSub(db.collection('legal_consents').doc(uid), 'events'),
@@ -218,7 +226,8 @@ export function createFirestoreStore(db) {
         notificationMessages.where('uid', '==', uid).get(),
         links.where('uid', '==', uid).get(),
         readData(compAccess.doc(uid)),
-        readData(subscriptions.doc(uid))
+        readData(subscriptions.doc(uid)),
+        readData(betaMembers.doc(uid))
       ]);
       return {
         perfil: profile,
@@ -228,11 +237,53 @@ export function createFirestoreStore(db) {
         aceites_de_termos: aceites,
         alertas: { estado: estadoAlertas, entregas: docs(entregas), mensagens: docs(mensagens) },
         whatsapp: { vinculos: docs(vinculos), cortesia },
-        assinatura
+        assinatura,
+        beta: beta
       };
     },
     async recordAccountDeletion(id, data) {
       await deletions.doc(id).set(data);
+    },
+
+    // Convite do beta: resgate atomico (cortesia com prazo + membro + uso do convite).
+    async redeemBetaInvite({ uid, code, now }) {
+      return db.runTransaction(async (tx) => {
+        const [invite, member, comp, subscription, profile] = await Promise.all([
+          tx.get(betaInvites.doc(code)),
+          tx.get(betaMembers.doc(uid)),
+          tx.get(compAccess.doc(uid)),
+          tx.get(subscriptions.doc(uid)),
+          tx.get(userDoc(uid))
+        ]);
+        const inviteData = invite.exists ? invite.data() : null;
+        const decision = decideRedemption({
+          invite: inviteData,
+          member: member.exists ? member.data() : null,
+          comp: comp.exists ? comp.data() : null,
+          subscription: subscription.exists ? subscription.data() : null,
+          profile: profile.exists ? profile.data() : null,
+          now
+        });
+        if (!decision.ok) return decision;
+        const label = String(inviteData.label || '').slice(0, 60);
+        tx.set(compAccess.doc(uid), {
+          uid,
+          status: 'active',
+          granted_by: 'beta_invite',
+          granted_at: now,
+          expires_at: decision.premiumUntil,
+          note: `Convite beta${label ? `: ${label}` : ''}`.slice(0, 200)
+        });
+        tx.set(betaMembers.doc(uid), {
+          uid,
+          invite_code: code,
+          label,
+          joined_at: now.toISOString(),
+          premium_until: decision.premiumUntil.toISOString()
+        });
+        tx.update(betaInvites.doc(code), { uses: Number(inviteData.uses || 0) + 1, last_used_at: now.toISOString() });
+        return decision;
+      });
     },
 
     async getWhatsAppAccess(uid) {

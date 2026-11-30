@@ -1,5 +1,6 @@
 import { resolveUserAdminPermissions } from '../../application/userAdmin/userAdminPermissions.js';
 import { createUserAdminController } from './userAdminController.js';
+import { installBetaInvitesUi } from './betaInvitesUi.js';
 
 function defineModernFlag(fn) {
   if (typeof fn !== 'function') return fn;
@@ -130,8 +131,14 @@ export function installUserAdminActiveUi(target = globalThis, options = {}) {
     ...options
   });
 
-  target.refreshManagedUsers = defineModernFlag(() => controller.refresh());
-  target.renderManagedUsers = defineModernFlag(() => controller.refresh());
+  // Convites do beta: painel logo abaixo da lista de usuarios, atualizado junto.
+  const betaInvites = installBetaInvitesUi(target, options.betaInvites || {});
+  const refreshAll = () => controller.refresh().then((model) => {
+    betaInvites?.refresh?.().catch?.(adapter.consoleRef.error);
+    return model;
+  });
+  target.refreshManagedUsers = defineModernFlag(refreshAll);
+  target.renderManagedUsers = defineModernFlag(refreshAll);
   target.setManagedUserRole = defineModernFlag((uid, role) => controller.setRole(uid, role));
   target.setManagedUserStatus = defineModernFlag((uid, status) => controller.setStatus(uid, status));
   target.toggleManagedUserStatus = defineModernFlag((uid) => controller.toggleStatus(uid));
@@ -139,7 +146,7 @@ export function installUserAdminActiveUi(target = globalThis, options = {}) {
   bindUserAdminActions(target, controller);
 
   if (target.isCurrentUserAdmin?.() === true) {
-    setTimeout(() => controller.refresh().catch(adapter.consoleRef.error), 0);
+    setTimeout(() => refreshAll().catch(adapter.consoleRef.error), 0);
   }
 
   return {
