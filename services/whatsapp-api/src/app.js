@@ -11,6 +11,7 @@ import { createInboundMessageService } from './inboundMessages.js';
 import { normalizePhone } from './phoneLinks.js';
 import { checkStoreHealth } from './health.js';
 import { BETA_INVITE_ACTION } from './betaInvites.js';
+import { createFeedbackService, FEEDBACK_PENDING_PATH } from './feedback.js';
 import { createPreferenceResolver } from './preferences.js';
 import { runWithCurrency } from './money.js';
 import { buildOrcamento, defineBudget } from './budgets.js';
@@ -102,6 +103,7 @@ export function createApp({
   const access = createAccessPolicy({ store, mode: accessMode });
   const actions = createActionService({ store, now, newId });
   const preferences = preferenceResolver || createPreferenceResolver({ store, logger });
+  const feedback = createFeedbackService({ store, now });
   const links = createLinkService({ store, now });
   const billing = stripeWebhookSecret ? createBillingService({ store, now, logger }) : null;
   const inbound = typeof store.reserveInboundMessage === 'function' ? createInboundMessageService({ store, now }) : null;
@@ -257,6 +259,12 @@ export function createApp({
         status = result.ok ? 200 : 503;
         return { status, body: { ...result, canal: channel } };
       }
+      if (route === FEEDBACK_PENDING_PATH) {
+        if (method !== 'POST') throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Use POST.');
+        rateLimiter.enforce('notificationsRun', 'feedback');
+        status = 200;
+        return { status, body: await feedback.takePending(body || {}) };
+      }
       if (route === NOTIFICATIONS_PENDING_PATH || route === NOTIFICATIONS_RESULT_PATH) {
         if (method !== 'POST') throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Use POST.');
         if (!notifications.configured) throw new ApiError(503, 'NOTIFICATIONS_NOT_CONFIGURED', 'Alertas indisponiveis.');
@@ -322,7 +330,7 @@ export function createApp({
         status = 200;
         return { status, body: result };
       }
-      const handler = readRoutes[name] || writeRoutes[name] || (name === 'notificacoes/parar' ? true : null);
+      const handler = readRoutes[name] || writeRoutes[name] || (name === 'notificacoes/parar' || name === 'feedback' ? true : null);
       if (!handler) throw new ApiError(404, 'NOT_FOUND', 'Rota nao encontrada.');
 
       const { uid, phoneHash: hash } = await resolver.resolve({ telefone: body.telefone, accountId: body.accountId });
@@ -330,14 +338,20 @@ export function createApp({
       usage.uid = uid;
       usage.tool_calls = 1;
       usage.routes = { [name]: 1 };
-      if (writeRoutes[name] || name === 'notificacoes/parar') usage.writes = 1;
+      if (writeRoutes[name] || name === 'notificacoes/parar' || name === 'feedback') usage.writes = 1;
       rateLimiter.enforce('user', uid);
-      if (writeRoutes[name] || name === 'notificacoes/parar') rateLimiter.enforce('userWrite', uid);
+      if (writeRoutes[name] || name === 'notificacoes/parar' || name === 'feedback') rateLimiter.enforce('userWrite', uid);
       // "parar alertas" vale mesmo sem Premium: revogar consentimento nunca depende de assinatura.
       if (name === 'notificacoes/parar') {
         const prefs = await preferences.forUser(uid, body.telefone);
         status = 200;
         return { status, body: await notifications.stopFromWhatsApp(uid, prefs) };
+      }
+      // Feedback/suporte vale para qualquer conta vinculada, com ou sem Premium.
+      if (name === 'feedback') {
+        const prefs = await preferences.forUser(uid, body.telefone);
+        status = 200;
+        return { status, body: await feedback.fromWhatsApp(uid, body, prefs) };
       }
       await access.assert(uid, { phone: body.telefone });
       // Fuso, idioma e moeda do usuario, escolhidos em Configuracoes no Dashboard.

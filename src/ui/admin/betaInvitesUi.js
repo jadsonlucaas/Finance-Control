@@ -62,7 +62,7 @@ export function renderBetaInvitesPanel({ invites = [], pending = false, error = 
       <label class="text-xs text-textSecondary">Convite vale (dias)
         <input data-beta-invite-field="validDays" type="number" min="1" max="365" value="30" class="${INPUT} w-full mt-1">
       </label>
-      <button type="submit" class="${BUTTON} col-span-2 md:col-span-5 bg-accent text-white hover:bg-accentDark" ${pending ? 'disabled aria-busy="true"' : ''}>${pending ? 'Criando…' : 'Criar convite'}</button>
+      <button type="submit" class="${BUTTON} py-2 col-span-2 md:col-span-5 bg-accent text-white hover:bg-accentDark" ${pending ? 'disabled aria-busy="true"' : ''}>${pending ? 'Criando…' : 'Criar convite'}</button>
     </form>
     ${error ? `<div class="text-xs text-danger bg-danger/10 rounded-lg px-3 py-2 mb-3" role="alert">${escapeHtml(error)}</div>` : ''}
     <div class="space-y-2" data-beta-invite-list>

@@ -69,6 +69,13 @@ export function applyAppChannel(target = globalThis, channel = APP_CHANNEL) {
   badge.setAttribute('data-app-channel-badge', channel);
   badge.className = CHANNEL_CLASSES[channel];
   badge.textContent = CHANNEL_LABELS[channel];
+  if (channel === 'beta') {
+    // O selo do beta também abre o "Enviar feedback".
+    badge.setAttribute('data-open-feedback', '');
+    badge.setAttribute('role', 'button');
+    badge.setAttribute('tabindex', '0');
+    badge.className += ' cursor-pointer';
+  }
   badge.title = channel === 'beta'
     ? (translateText('Versão de testes: pode mudar e ter falhas. Envie seu feedback.') || 'Versão de testes: pode mudar e ter falhas. Envie seu feedback.')
     : 'Ambiente de desenvolvimento: não use dados reais.';

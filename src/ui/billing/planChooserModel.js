@@ -149,8 +149,10 @@ export function renderPlanChooser(state = {}) {
         </div>
         <div class="rounded-xl border-2 border-accent p-4 flex flex-col" data-plan="premium">
           <h3 class="font-semibold text-textPrimary">Premium</h3>
-          <p class="text-xl font-bold text-textPrimary mt-1">${escapeHtml(priceLabel(state.details?.country))}</p>
-          <p class="text-xs text-accent font-semibold">7 dias grátis · cancele quando quiser</p>
+          ${state.inviteOnly
+    ? '<p class="text-xl font-bold text-textPrimary mt-1">Grátis no beta</p>\n          <p class="text-xs text-accent font-semibold">Liberado por convite</p>'
+    : `<p class="text-xl font-bold text-textPrimary mt-1">${escapeHtml(priceLabel(state.details?.country))}</p>
+          <p class="text-xs text-accent font-semibold">7 dias grátis · cancele quando quiser</p>`}
           <ul class="text-xs text-textSecondary mt-2 space-y-1 flex-1">
             <li>Tudo do Gratuito</li>
             <li>Assistente no WhatsApp com IA</li>

@@ -20,6 +20,7 @@ export function createFirestoreStore(db) {
   const betaInvites = db.collection('beta_invites');
   const betaMembers = db.collection('beta_members');
   const accountTags = db.collection('account_tags');
+  const feedbackCol = db.collection('feedback');
   const subscriptions = db.collection('billing_subscriptions');
   const billingEvents = db.collection('billing_webhook_events');
   const inboundMessages = db.collection('whatsapp_inbound_messages');
@@ -127,6 +128,7 @@ export function createFirestoreStore(db) {
       for (const key of phoneKeys) await deleteDoc('whatsapp_link_attempts', linkAttempts.doc(key));
       await deleteDoc('whatsapp_comp_access', compAccess.doc(uid));
       await deleteDoc('beta_members', betaMembers.doc(uid));
+      await deleteQuery('feedback', feedbackCol.where('uid', '==', uid));
       await deleteDoc('account_tags', accountTags.doc(uid));
       await deleteDoc('user_onboarding', onboardingCol.doc(uid));
       // Preferencias de notificacao + historico de consentimento (subcolecao consent_events).
@@ -191,6 +193,7 @@ export function createFirestoreStore(db) {
         check('notification_messages', notificationMessages.where('uid', '==', uid).limit(1).get()),
         check('whatsapp_comp_access', compAccess.doc(uid).get()),
         check('beta_members', betaMembers.doc(uid).get()),
+        check('feedback', feedbackCol.where('uid', '==', uid).limit(1).get()),
         check('account_tags', accountTags.doc(uid).get()),
         check('billing_subscriptions', subscriptions.doc(uid).get()),
         check('whatsapp_links', links.where('uid', '==', uid).limit(1).get()),
@@ -217,7 +220,7 @@ export function createFirestoreStore(db) {
       const [profile, subcollections] = await Promise.all([readData(userDoc(uid)), userDoc(uid).listCollections()]);
       const conta = {};
       for (const sub of subcollections) conta[sub.id] = docs(await sub.get());
-      const [onboarding, notificacoes, aceites, estadoAlertas, entregas, mensagens, vinculos, cortesia, assinatura, beta] = await Promise.all([
+      const [onboarding, notificacoes, aceites, estadoAlertas, entregas, mensagens, vinculos, cortesia, assinatura, beta, feedbacks] = await Promise.all([
         readData(onboardingCol.doc(uid)),
         withSub(db.collection('notification_settings').doc(uid), 'consent_events'),
         withSub(db.collection('legal_consents').doc(uid), 'events'),
@@ -227,7 +230,8 @@ export function createFirestoreStore(db) {
         links.where('uid', '==', uid).get(),
         readData(compAccess.doc(uid)),
         readData(subscriptions.doc(uid)),
-        readData(betaMembers.doc(uid))
+        readData(betaMembers.doc(uid)),
+        feedbackCol.where('uid', '==', uid).get()
       ]);
       return {
         perfil: profile,
@@ -238,11 +242,28 @@ export function createFirestoreStore(db) {
         alertas: { estado: estadoAlertas, entregas: docs(entregas), mensagens: docs(mensagens) },
         whatsapp: { vinculos: docs(vinculos), cortesia },
         assinatura,
-        beta: beta
+        beta: beta,
+        feedback: docs(feedbacks)
       };
     },
     async recordAccountDeletion(id, data) {
       await deletions.doc(id).set(data);
+    },
+
+    // --- Feedback do beta ---
+    async createFeedback(data) {
+      const ref = feedbackCol.doc();
+      await ref.set(data);
+      return ref.id;
+    },
+    // Devolve os ainda nao avisados e ja marca como avisados (o e-mail sai uma vez so).
+    async takePendingFeedback({ limit = 20, now = new Date() } = {}) {
+      const snapshot = await feedbackCol.where('notified', '==', false).limit(limit).get();
+      if (snapshot.empty) return [];
+      const batch = db.batch();
+      snapshot.docs.forEach((doc) => batch.update(doc.ref, { notified: true, notified_at: now }));
+      await batch.commit();
+      return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
     },
 
     // Convite do beta: resgate atomico (cortesia com prazo + membro + uso do convite).

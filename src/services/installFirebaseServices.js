@@ -9,6 +9,7 @@ import { createWhatsAppLinkService } from './whatsappLink.js';
 import { createWhatsAppAccessService } from './whatsappAccess.js';
 import { createAccountTagsService } from './accountTags.js';
 import { createBetaInvitesService } from './betaInvites.js';
+import { createFeedbackService } from './feedback.js';
 import { installUserPreferencesRuntime } from './userPreferencesRuntime.js';
 import { browserLocaleContext, suggestPreferences } from '../core/userPreferences.js';
 import { createAccountOnboardingService, PLAN_CHOICE_STORAGE_KEY, validateSignupDetails } from './accountOnboarding.js';
@@ -74,6 +75,14 @@ export function installFirebaseServices({ target = window, config } = {}) {
   });
   // Convites do beta: admin cria/desativa; resgate vai pelo mesmo endpoint do checkout.
   target.betaInvitesSdk = createBetaInvitesService(db, { billing: target.billingCheckoutSdk, auditService });
+  // Feedback/suporte do beta: gravado direto no Firestore (regras), aviso por e-mail via n8n.
+  target.feedbackSdk = createFeedbackService(db, {
+    getUser: () => auth.currentUser,
+    context: () => target.financeApp?.feedbackContext?.() || {
+      page: String(target.location?.hash || '').slice(0, 100),
+      userAgent: String(target.navigator?.userAgent || '')
+    }
+  });
   // Exclusao definitiva de conta: mesmo endpoint do checkout, feita pelo servidor.
   target.accountDeletionSdk = createAccountDeletionService({
     endpoint: String(import.meta.env?.VITE_BILLING_API_URL || '').trim(),

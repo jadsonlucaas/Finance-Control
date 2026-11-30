@@ -91,6 +91,8 @@ describe('convite do beta: escolha de plano', () => {
     await beta.model.open();
     html = renderPlanChooser(beta.last());
     expect(html).toContain('data-plan-invite-only');
+    expect(html).toContain('Grátis no beta');
+    expect(html).not.toContain('R$ 24,90');
     expect(html).not.toContain('Testar 7 dias grátis');
     expect(html).toContain('value="BETA-K7Q2-X9PM"');
   });

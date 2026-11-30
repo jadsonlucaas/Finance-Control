@@ -24,3 +24,23 @@ export const BETA_MESSAGES = Object.freeze({
 });
 
 export const BETA_PATTERNS = Object.freeze([]);
+
+export const FEEDBACK_MESSAGES = Object.freeze({
+  'Enviar feedback': 'Enviar comentarios',
+  'Feedback enviado': 'Comentarios enviados',
+  'Obrigado! A equipe recebeu sua mensagem e responde pelo seu e-mail ou WhatsApp se precisar.': '¡Gracias! El equipo recibió tu mensaje y te responderá por correo o WhatsApp si hace falta.',
+  'Conte o que aconteceu ou o que podemos melhorar. Se for um problema, diga o que você fez antes.': 'Cuéntanos qué pasó o qué podemos mejorar. Si es un problema, di qué hiciste antes.',
+  'Sugestão': 'Sugerencia',
+  'Dúvida': 'Duda',
+  'Mensagem': 'Mensaje',
+  'Fechar': 'Cerrar',
+  'Escolha o tipo do feedback.': 'Elige el tipo de comentario.',
+  'Conte um pouco mais (pelo menos 3 letras).': 'Cuéntanos un poco más (al menos 3 letras).',
+  'A mensagem passou de 2000 caracteres.': 'El mensaje supera los 2000 caracteres.',
+  'Não foi possível enviar agora. Tente de novo em instantes.': 'No se pudo enviar ahora. Inténtalo de nuevo en unos instantes.'
+});
+
+export const BETA_PLAN_MESSAGES = Object.freeze({
+  'Grátis no beta': 'Gratis en la beta',
+  'Liberado por convite': 'Activado por invitación'
+});

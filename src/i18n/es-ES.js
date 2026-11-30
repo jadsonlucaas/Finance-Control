@@ -11,7 +11,7 @@ import { BUDGET_MESSAGES, BUDGET_PATTERNS } from './es-ES-budgets.js';
 import { NOTIFICATION_MESSAGES, NOTIFICATION_PATTERNS } from './es-ES-notifications.js';
 import { PRIVACY_MESSAGES, PRIVACY_PATTERNS } from './es-ES-privacy.js';
 import { REVIEW_MESSAGES, REVIEW_PATTERNS } from './es-ES-review.js';
-import { BETA_MESSAGES, BETA_PATTERNS } from './es-ES-beta.js';
+import { BETA_MESSAGES, BETA_PATTERNS, BETA_PLAN_MESSAGES, FEEDBACK_MESSAGES } from './es-ES-beta.js';
 
 const messages = {
   ...SCREEN_MESSAGES,
@@ -22,6 +22,8 @@ const messages = {
   ...PRIVACY_MESSAGES,
   ...REVIEW_MESSAGES,
   ...BETA_MESSAGES,
+  ...FEEDBACK_MESSAGES,
+  ...BETA_PLAN_MESSAGES,
   // --- Login e cadastro ---
   'Acesso Seguro': 'Acceso seguro',
   'Entrar': 'Iniciar sesión',

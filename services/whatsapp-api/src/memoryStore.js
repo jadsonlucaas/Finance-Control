@@ -19,6 +19,7 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
   const betaInvites = new Map();
   const betaMembers = new Map();
   const accountTags = new Map();
+  const feedbackItems = new Map();
   const subscriptions = new Map();
   const billingEvents = new Map();
   const inboundMessages = new Map();
@@ -55,6 +56,19 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
     },
     async getWhatsAppAccess(uid) {
       return { comp: clone(compAccess.get(uid)) || null, subscription: clone(subscriptions.get(uid)) || null };
+    },
+    async createFeedback(data) {
+      const id = randomUUID();
+      feedbackItems.set(id, clone(data));
+      return id;
+    },
+    async takePendingFeedback({ limit = 20, now = new Date() } = {}) {
+      const pending = [...feedbackItems.entries()].filter(([, item]) => item.notified === false).slice(0, limit);
+      pending.forEach(([id, item]) => feedbackItems.set(id, { ...item, notified: true, notified_at: now.toISOString() }));
+      return pending.map(([id, item]) => ({ id, ...clone(item) }));
+    },
+    _listFeedback() {
+      return [...feedbackItems.entries()].map(([id, item]) => ({ id, ...clone(item) }));
     },
     async redeemBetaInvite({ uid, code, now }) {
       const invite = betaInvites.get(code) || null;
@@ -377,6 +391,7 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
       phoneKeys.forEach((key) => dropKey('whatsapp_link_attempts', linkAttempts, key));
       dropKey('whatsapp_comp_access', compAccess, uid);
       dropKey('beta_members', betaMembers, uid);
+      dropWhere('feedback', feedbackItems, (item) => item.uid === uid);
       dropKey('account_tags', accountTags, uid);
       dropKey('user_onboarding', onboarding, uid);
       dropKey('notification_settings', notificationSettings, uid);
@@ -411,6 +426,7 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
       if (notificationState.has(uid) || [...notificationDeliveries.values(), ...notificationMessages.values()].some((value) => value.uid === uid)) leftovers.push('notification_data');
       if (compAccess.has(uid)) leftovers.push('whatsapp_comp_access');
       if (betaMembers.has(uid)) leftovers.push('beta_members');
+      if ([...feedbackItems.values()].some((item) => item.uid === uid)) leftovers.push('feedback');
       if (accountTags.has(uid)) leftovers.push('account_tags');
       if (subscriptions.has(uid)) leftovers.push('billing_subscriptions');
       if ([...links.values()].some((link) => link.uid === uid)) leftovers.push('whatsapp_links');
@@ -441,7 +457,8 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
         alertas: { estado: clone(notificationState.get(uid)) || null, entregas: byUid(notificationDeliveries), mensagens: byUid(notificationMessages) },
         whatsapp: { vinculos: byUid(links), cortesia: clone(compAccess.get(uid)) || null },
         assinatura: clone(subscriptions.get(uid)) || null,
-        beta: clone(betaMembers.get(uid)) || null
+        beta: clone(betaMembers.get(uid)) || null,
+        feedback: [...feedbackItems.entries()].filter(([, item]) => item.uid === uid).map(([id, item]) => ({ id, ...clone(item) }))
       };
     },
     async recordAccountDeletion(id, data) {

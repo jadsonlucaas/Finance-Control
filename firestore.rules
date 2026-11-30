@@ -898,6 +898,36 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Feedback e suporte do beta (Etapa 7): usuario ativo envia pelo app; le so os proprios.
+    // Admin ativo le todos e muda o andamento. notified fica com o servidor (aviso por e-mail).
+    match /feedback/{feedbackId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || (isAdmin() && isActiveUser()));
+      allow create: if isActiveUser()
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'kind', 'message', 'page', 'channel', 'locale', 'user_agent', 'app_version', 'source', 'status', 'notified', 'created_at'])
+        && request.resource.data.keys().hasAll(['uid', 'kind', 'message', 'source', 'status', 'notified', 'created_at'])
+        && request.resource.data.uid == request.auth.uid
+        && (!('email' in request.resource.data) || request.resource.data.email == request.auth.token.get('email', ''))
+        && request.resource.data.kind in ['problema', 'sugestao', 'duvida', 'elogio']
+        && request.resource.data.message is string
+        && request.resource.data.message.size() >= 3 && request.resource.data.message.size() <= 2000
+        && (!('page' in request.resource.data) || (request.resource.data.page is string && request.resource.data.page.size() <= 100))
+        && (!('channel' in request.resource.data) || request.resource.data.channel in ['beta', 'dev', ''])
+        && (!('locale' in request.resource.data) || request.resource.data.locale in ['pt-BR', 'es-ES'])
+        && (!('user_agent' in request.resource.data) || (request.resource.data.user_agent is string && request.resource.data.user_agent.size() <= 300))
+        && (!('app_version' in request.resource.data) || (request.resource.data.app_version is string && request.resource.data.app_version.size() <= 40))
+        && request.resource.data.source == 'app'
+        && request.resource.data.status == 'novo'
+        && request.resource.data.notified == false
+        && request.resource.data.created_at == request.time;
+      allow update: if isAdmin() && isActiveUser()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'admin_note', 'updated_by', 'updated_at'])
+        && request.resource.data.status in ['novo', 'em_andamento', 'resolvido']
+        && (!('admin_note' in request.resource.data) || (request.resource.data.admin_note is string && request.resource.data.admin_note.size() <= 500))
+        && request.resource.data.updated_by == request.auth.uid
+        && request.resource.data.updated_at == request.time;
+      allow delete: if false;
+    }
+
     // Quem entrou pelo convite do beta e ate quando vale: gravado so pelo servidor.
     match /beta_members/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || (isAdmin() && isActiveUser()));
