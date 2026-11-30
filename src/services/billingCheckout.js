@@ -16,13 +16,13 @@ export const BILLING_ERROR_MESSAGES = Object.freeze({
 export function createBillingCheckoutService({ endpoint = '', getIdToken, fetchImpl = globalThis.fetch } = {}) {
   const enabled = Boolean(endpoint && typeof getIdToken === 'function');
 
-  async function open(acao) {
+  async function open(acao, extra = {}) {
     if (!enabled) throw Object.assign(new Error('BILLING_NOT_CONFIGURED'), { code: 'BILLING_NOT_CONFIGURED' });
     const idToken = await getIdToken();
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({ acao, idToken })
+      body: JSON.stringify({ ...extra, acao, idToken })
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data?.erro) {
@@ -36,6 +36,8 @@ export function createBillingCheckoutService({ endpoint = '', getIdToken, fetchI
     enabled,
     startCheckout: () => open('checkout'),
     openPortal: () => open('portal'),
+    // Outras acoes do mesmo endpoint (ex.: convite do beta). Os campos extras nunca trocam acao/idToken.
+    call: (acao, extra) => open(acao, extra),
     errorMessage: billingErrorMessage
   };
 }

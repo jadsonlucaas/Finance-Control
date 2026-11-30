@@ -182,4 +182,11 @@ describe('fluxo WhatsApp: conversas', () => {
     expect(result.ok).toBe(true);
     expect(result.dados.resposta_usuario).toBeTruthy();
   });
+
+  it('suporte/feedback pelo WhatsApp funciona mesmo sem Premium', async () => {
+    const { chat } = setup({ comp: false });
+    const result = await chat.tool('enviar_feedback', { mensagem: 'o resumo nao abriu', tipo: 'problema' });
+    expect(result.ok).toBe(true);
+    expect(result.dados).toMatchObject({ resultado: 'feedback_registrado', resposta_usuario: expect.any(String) });
+  });
 });

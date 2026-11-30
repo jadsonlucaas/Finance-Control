@@ -21,8 +21,26 @@ const SUBSCRIPTIONS = 'billing_subscriptions';
 // Mesma regra da whatsapp-api (services/whatsapp-api/src/access.js).
 export const SUBSCRIPTION_ALLOWED_STATUSES = Object.freeze(['trialing', 'active', 'past_due']);
 
-export function evaluateWhatsAppAccess({ comp = null, subscription = null } = {}) {
-  if (comp?.status === 'active') return { allowed: true, source: 'comp', status: 'active' };
+// Cortesia com prazo (convite do beta): expires_at no passado = sem cortesia. Mesma regra da whatsapp-api.
+export function compExpiresAtMs(comp) {
+  const value = comp?.expires_at;
+  if (!value) return null;
+  if (typeof value.toMillis === 'function') return value.toMillis();
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+export function isCompActive(comp, nowMs = Date.now()) {
+  if (comp?.status !== 'active') return false;
+  const expires = compExpiresAtMs(comp);
+  return expires === null || expires > nowMs;
+}
+
+export function evaluateWhatsAppAccess({ comp = null, subscription = null } = {}, { nowMs = Date.now() } = {}) {
+  if (isCompActive(comp, nowMs)) {
+    const expires = compExpiresAtMs(comp);
+    return { allowed: true, source: 'comp', status: 'active', ...(expires ? { expiresAt: new Date(expires).toISOString() } : {}) };
+  }
   const status = String(subscription?.status || '');
   if (status && SUBSCRIPTION_ALLOWED_STATUSES.includes(status)) return { allowed: true, source: 'stripe', status };
   return { allowed: false, source: status ? 'stripe' : 'none', status: status || 'none' };

@@ -28,6 +28,8 @@ services:
       STRIPE_PRICE_BRL: price_...
       STRIPE_PRICE_EUR: price_...
       APP_URL: https://seu-app.vercel.app
+      # Canal desta stack: beta (padrao) | dev | producao. "dev" com o Firebase do beta nao sobe.
+      APP_CHANNEL: beta
     secrets:
       - financecontrol_whatsapp_api_key_dev_v1
       - financecontrol_whatsapp_phone_links_dev_v1

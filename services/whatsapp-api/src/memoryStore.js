@@ -1,3 +1,4 @@
+import { decideRedemption } from './betaInvites.js';
 import { randomUUID } from 'node:crypto';
 import { matchesRecentRecordQueries } from '../../../src/core/recordsHistoryWindow.js';
 
@@ -15,6 +16,10 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
   const links = new Map();
   const linkAttempts = new Map();
   const compAccess = new Map();
+  const betaInvites = new Map();
+  const betaMembers = new Map();
+  const accountTags = new Map();
+  const feedbackItems = new Map();
   const subscriptions = new Map();
   const billingEvents = new Map();
   const inboundMessages = new Map();
@@ -51,6 +56,70 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
     },
     async getWhatsAppAccess(uid) {
       return { comp: clone(compAccess.get(uid)) || null, subscription: clone(subscriptions.get(uid)) || null };
+    },
+    async collectBetaMetricsRows({ months = [] } = {}) {
+      const linkedUids = new Set([...links.values()].filter((link) => link.status === 'active').map((link) => link.uid));
+      return [...userProfiles.entries()].map(([uid, profile]) => {
+        const data = users.get(uid);
+        const recordsCount = data ? [...data.records.values()].filter((record) => ['saida', 'entrada'].includes(record.type)).length : 0;
+        const usage = months.map((month) => data?.usage?.get(month)).filter(Boolean).map((doc) => clone(doc));
+        return {
+          uid,
+          email: profile.email || '',
+          status: profile.status || '',
+          created_at: profile.created_at || '',
+          last_login_at: profile.last_login_at || '',
+          internal_test: accountTags.get(uid)?.internal_test === true,
+          beta: clone(betaMembers.get(uid)) || null,
+          linked: linkedUids.has(uid),
+          records: recordsCount,
+          usage
+        };
+      });
+    },
+    async createFeedback(data) {
+      const id = randomUUID();
+      feedbackItems.set(id, clone(data));
+      return id;
+    },
+    async takePendingFeedback({ limit = 20, now = new Date() } = {}) {
+      const pending = [...feedbackItems.entries()].filter(([, item]) => item.notified === false).slice(0, limit);
+      pending.forEach(([id, item]) => feedbackItems.set(id, { ...item, notified: true, notified_at: now.toISOString() }));
+      return pending.map(([id, item]) => ({ id, ...clone(item) }));
+    },
+    _listFeedback() {
+      return [...feedbackItems.entries()].map(([id, item]) => ({ id, ...clone(item) }));
+    },
+    async redeemBetaInvite({ uid, code, now }) {
+      const invite = betaInvites.get(code) || null;
+      const decision = decideRedemption({
+        invite,
+        member: betaMembers.get(uid) || null,
+        comp: compAccess.get(uid) || null,
+        subscription: subscriptions.get(uid) || null,
+        profile: userProfiles.get(uid) || null,
+        now
+      });
+      if (!decision.ok) return decision;
+      const label = String(invite.label || '').slice(0, 60);
+      compAccess.set(uid, { uid, status: 'active', granted_by: 'beta_invite', granted_at: now.toISOString(), expires_at: decision.premiumUntil.toISOString(), note: `Convite beta${label ? `: ${label}` : ''}` });
+      betaMembers.set(uid, { uid, invite_code: code, label, joined_at: now.toISOString(), premium_until: decision.premiumUntil.toISOString() });
+      betaInvites.set(code, { ...invite, uses: Number(invite.uses || 0) + 1, last_used_at: now.toISOString() });
+      return decision;
+    },
+    _setBetaInvite(code, data) {
+      if (data) betaInvites.set(code, clone(data));
+      else betaInvites.delete(code);
+    },
+    _getBetaInvite(code) {
+      return clone(betaInvites.get(code)) || null;
+    },
+    _getBetaMember(uid) {
+      return clone(betaMembers.get(uid)) || null;
+    },
+    _setAccountTag(uid, data) {
+      if (data) accountTags.set(uid, clone(data));
+      else accountTags.delete(uid);
     },
     _setComp(uid, data) {
       if (data) compAccess.set(uid, clone(data));
@@ -341,6 +410,9 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
       dropWhere('whatsapp_link_codes', linkCodes, (code) => code.owner_uid === uid);
       phoneKeys.forEach((key) => dropKey('whatsapp_link_attempts', linkAttempts, key));
       dropKey('whatsapp_comp_access', compAccess, uid);
+      dropKey('beta_members', betaMembers, uid);
+      dropWhere('feedback', feedbackItems, (item) => item.uid === uid);
+      dropKey('account_tags', accountTags, uid);
       dropKey('user_onboarding', onboarding, uid);
       dropKey('notification_settings', notificationSettings, uid);
       dropKey('notification_state', notificationState, uid);
@@ -373,6 +445,9 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
       if (notificationSettings.has(uid)) leftovers.push('notification_settings');
       if (notificationState.has(uid) || [...notificationDeliveries.values(), ...notificationMessages.values()].some((value) => value.uid === uid)) leftovers.push('notification_data');
       if (compAccess.has(uid)) leftovers.push('whatsapp_comp_access');
+      if (betaMembers.has(uid)) leftovers.push('beta_members');
+      if ([...feedbackItems.values()].some((item) => item.uid === uid)) leftovers.push('feedback');
+      if (accountTags.has(uid)) leftovers.push('account_tags');
       if (subscriptions.has(uid)) leftovers.push('billing_subscriptions');
       if ([...links.values()].some((link) => link.uid === uid)) leftovers.push('whatsapp_links');
       if ([...linkCodes.values()].some((code) => code.owner_uid === uid)) leftovers.push('whatsapp_link_codes');
@@ -401,7 +476,9 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
         aceites_de_termos: { atual: null, historico: [] },
         alertas: { estado: clone(notificationState.get(uid)) || null, entregas: byUid(notificationDeliveries), mensagens: byUid(notificationMessages) },
         whatsapp: { vinculos: byUid(links), cortesia: clone(compAccess.get(uid)) || null },
-        assinatura: clone(subscriptions.get(uid)) || null
+        assinatura: clone(subscriptions.get(uid)) || null,
+        beta: clone(betaMembers.get(uid)) || null,
+        feedback: [...feedbackItems.entries()].filter(([, item]) => item.uid === uid).map(([id, item]) => ({ id, ...clone(item) }))
       };
     },
     async recordAccountDeletion(id, data) {

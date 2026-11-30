@@ -1,5 +1,8 @@
 import { resolveUserAdminPermissions } from '../../application/userAdmin/userAdminPermissions.js';
 import { createUserAdminController } from './userAdminController.js';
+import { installBetaInvitesUi } from './betaInvitesUi.js';
+import { installFeedbackAdminUi } from './feedbackAdminUi.js';
+import { installBetaMetricsUi } from './betaMetricsUi.js';
 
 function defineModernFlag(fn) {
   if (typeof fn !== 'function') return fn;
@@ -26,6 +29,7 @@ function createUserAdminWebAdapter(target = globalThis) {
     readSource: {
       listUsers: (query = {}) => target.userAdminSdk?.listUsers?.(query) || [],
       listAssistantComps: () => target.assistantAccessSdk?.listCompGrants?.() || {},
+      listAccountTags: () => target.accountTagsSdk?.listTags?.() || {},
       listUsage: (uids) => target.userAdminSdk?.listUsage?.(uids) || {}
     },
     actions: {
@@ -35,6 +39,11 @@ function createUserAdminWebAdapter(target = globalThis) {
         const sdk = target.assistantAccessSdk;
         if (!sdk) throw new Error('ASSISTANT_ACCESS_SERVICE_UNAVAILABLE');
         return active ? sdk.grantComp(adminUid, uid, options) : sdk.revokeComp(adminUid, uid, options);
+      },
+      setInternalTest: (uid, internalTest, options = {}) => {
+        const sdk = target.accountTagsSdk;
+        if (!sdk) throw new Error('ACCOUNT_TAGS_SERVICE_UNAVAILABLE');
+        return sdk.setInternalTest(getCurrentUser(target)?.uid || '', uid, internalTest, options);
       },
       deleteUser: (uid, confirmacao) => {
         const sdk = target.accountDeletionSdk;
@@ -97,6 +106,12 @@ function bindUserAdminActions(target, controller) {
     controller.setAssistantComp(button.dataset.setAssistantComp, button.dataset.assistantComp === 'on');
   });
   documentRef.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-set-internal-test]');
+    if (!button) return;
+    event.preventDefault();
+    controller.setInternalTest(button.dataset.setInternalTest, button.dataset.internalTest === 'on');
+  });
+  documentRef.addEventListener('click', (event) => {
     const button = event.target.closest?.('[data-delete-managed-user]');
     if (!button) return;
     event.preventDefault();
@@ -118,8 +133,19 @@ export function installUserAdminActiveUi(target = globalThis, options = {}) {
     ...options
   });
 
-  target.refreshManagedUsers = defineModernFlag(() => controller.refresh());
-  target.renderManagedUsers = defineModernFlag(() => controller.refresh());
+  // Convites do beta: painel logo abaixo da lista de usuarios, atualizado junto.
+  const betaInvites = installBetaInvitesUi(target, options.betaInvites || {});
+  const feedbackAdmin = installFeedbackAdminUi(target, options.feedbackAdmin || {});
+  const betaMetrics = installBetaMetricsUi(target, options.betaMetrics || {});
+  const refreshAll = () => controller.refresh().then(async (model) => {
+    // Convites primeiro: o painel de feedback se posiciona logo abaixo deles.
+    await betaInvites?.refresh?.().catch?.(adapter.consoleRef.error);
+    feedbackAdmin?.refresh?.().catch?.(adapter.consoleRef.error);
+    betaMetrics?.refresh?.().catch?.(adapter.consoleRef.error);
+    return model;
+  });
+  target.refreshManagedUsers = defineModernFlag(refreshAll);
+  target.renderManagedUsers = defineModernFlag(refreshAll);
   target.setManagedUserRole = defineModernFlag((uid, role) => controller.setRole(uid, role));
   target.setManagedUserStatus = defineModernFlag((uid, status) => controller.setStatus(uid, status));
   target.toggleManagedUserStatus = defineModernFlag((uid) => controller.toggleStatus(uid));
@@ -127,7 +153,7 @@ export function installUserAdminActiveUi(target = globalThis, options = {}) {
   bindUserAdminActions(target, controller);
 
   if (target.isCurrentUserAdmin?.() === true) {
-    setTimeout(() => controller.refresh().catch(adapter.consoleRef.error), 0);
+    setTimeout(() => refreshAll().catch(adapter.consoleRef.error), 0);
   }
 
   return {

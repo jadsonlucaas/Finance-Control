@@ -7,6 +7,9 @@ import { createFirebaseService } from './firebase.js';
 import { createUserAdminService } from './userAdmin.js';
 import { createWhatsAppLinkService } from './whatsappLink.js';
 import { createWhatsAppAccessService } from './whatsappAccess.js';
+import { createAccountTagsService } from './accountTags.js';
+import { createBetaInvitesService } from './betaInvites.js';
+import { createFeedbackService } from './feedback.js';
 import { installUserPreferencesRuntime } from './userPreferencesRuntime.js';
 import { browserLocaleContext, suggestPreferences } from '../core/userPreferences.js';
 import { createAccountOnboardingService, PLAN_CHOICE_STORAGE_KEY, validateSignupDetails } from './accountOnboarding.js';
@@ -60,6 +63,8 @@ export function installFirebaseServices({ target = window, config } = {}) {
   target.whatsappAccessSdk = createWhatsAppAccessService(db, auditService);
   // Alias neutro de canal para o painel de usuarios.
   target.assistantAccessSdk = target.whatsappAccessSdk;
+  // Contas internas de teste (ficam fora das metricas do beta).
+  target.accountTagsSdk = createAccountTagsService(db, auditService);
   target.__financeWhatsAppConfig = Object.freeze({
     botNumber: String(import.meta.env?.VITE_WHATSAPP_BOT_NUMBER || '').trim()
   });
@@ -67,6 +72,16 @@ export function installFirebaseServices({ target = window, config } = {}) {
   target.billingCheckoutSdk = createBillingCheckoutService({
     endpoint: String(import.meta.env?.VITE_BILLING_API_URL || '').trim(),
     getIdToken: () => (auth.currentUser ? auth.currentUser.getIdToken() : Promise.reject(Object.assign(new Error('AUTH_INVALID'), { code: 'AUTH_INVALID' })))
+  });
+  // Convites do beta: admin cria/desativa; resgate vai pelo mesmo endpoint do checkout.
+  target.betaInvitesSdk = createBetaInvitesService(db, { billing: target.billingCheckoutSdk, auditService });
+  // Feedback/suporte do beta: gravado direto no Firestore (regras), aviso por e-mail via n8n.
+  target.feedbackSdk = createFeedbackService(db, {
+    getUser: () => auth.currentUser,
+    context: () => target.financeApp?.feedbackContext?.() || {
+      page: String(target.location?.hash || '').slice(0, 100),
+      userAgent: String(target.navigator?.userAgent || '')
+    }
   });
   // Exclusao definitiva de conta: mesmo endpoint do checkout, feita pelo servidor.
   target.accountDeletionSdk = createAccountDeletionService({

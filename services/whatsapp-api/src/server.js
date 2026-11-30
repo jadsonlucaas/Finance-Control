@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { createApp, MAX_BODY_BYTES, MAX_STRIPE_BODY_BYTES, STRIPE_WEBHOOK_PATH } from './app.js';
 import { createPhoneResolver, parsePhoneLinks } from './phoneLinks.js';
 import { readSetting } from './settings.js';
@@ -9,6 +10,9 @@ import { createChatwootClient } from './chatwoot.js';
 import { createDataExportService } from './dataExport.js';
 import { startInboundCleanup } from './inboundMessages.js';
 import { parseNotificationTemplates } from './notificationService.js';
+import { detectProjectId, resolveChannel } from './channel.js';
+import { createBetaInviteService } from './betaInvites.js';
+import { createBetaMetricsService } from './betaMetrics.js';
 
 function required(name) {
   const value = readSetting(name);
@@ -87,6 +91,19 @@ function send(res, status, body) {
 
 async function main() {
   const apiKey = required('WHATSAPP_API_KEY');
+  const channel = resolveChannel({
+    channel: readSetting('APP_CHANNEL'),
+    projectId: detectProjectId({
+      env: process.env,
+      serviceAccountJson: readSetting('FIREBASE_SERVICE_ACCOUNT_JSON'),
+      readFile: (path) => readFileSync(path, 'utf8')
+    }),
+    storeMode: process.env.WHATSAPP_API_STORE
+  });
+  if (!channel.ok) {
+    console.error(JSON.stringify({ level: 'fatal', event: 'invalid_channel', canal: channel.canal, erro: channel.erro }));
+    process.exit(1);
+  }
   // Reserva legada (opcional): vinculos manuais enquanto os usuarios migram para o vinculo pelo app.
   const links = parsePhoneLinks(readSetting('WHATSAPP_PHONE_LINKS'));
   const store = await createStore();
@@ -111,6 +128,8 @@ async function main() {
   });
   const accountDeletion = createAccountDeletionService({ store, verifyIdToken, auth: await createAuthAdmin(), stripe, chatwoot });
   const dataExport = createDataExportService({ store, verifyIdToken, chatwoot });
+  const betaInvites = createBetaInviteService({ store, verifyIdToken });
+  const betaMetrics = createBetaMetricsService({ store, verifyIdToken });
   // Opcional: templates aprovados na Meta para alertas fora da janela de 24h (JSON por tipo e idioma).
   const notificationTemplates = parseNotificationTemplates(readSetting('NOTIFICATION_TEMPLATES'));
   // Limite diario por usuario (0 desliga). Padrao em src/dailyLimits.js.
@@ -118,7 +137,7 @@ async function main() {
     messages: readSetting('WHATSAPP_DAILY_MESSAGE_LIMIT'),
     tool_calls: readSetting('WHATSAPP_DAILY_TOOL_LIMIT')
   };
-  const app = createApp({ store, resolver: createPhoneResolver(links, { store }), apiKey, accessMode, stripeWebhookSecret, checkout, accountDeletion, dataExport, notificationTemplates, dailyLimits });
+  const app = createApp({ store, resolver: createPhoneResolver(links, { store }), apiKey, accessMode, stripeWebhookSecret, checkout, accountDeletion, dataExport, betaInvites, betaMetrics, notificationTemplates, dailyLimits, channel: channel.canal });
   const port = Number(process.env.PORT || 3000);
 
   const server = http.createServer(async (req, res) => {
@@ -141,7 +160,7 @@ async function main() {
   });
 
   server.listen(port, () => {
-    console.info(JSON.stringify({ level: 'info', event: 'listening', port, legacy_linked_phones: links.size, access_mode: accessMode, stripe_webhook: Boolean(stripeWebhookSecret), billing_checkout: checkout.configured, account_deletion: accountDeletion.configured, data_export: dataExport.configured, chatwoot: Boolean(chatwoot), notification_templates: Object.keys(notificationTemplates).length }));
+    console.info(JSON.stringify({ level: 'info', event: 'listening', port, canal: channel.canal, legacy_linked_phones: links.size, access_mode: accessMode, stripe_webhook: Boolean(stripeWebhookSecret), billing_checkout: checkout.configured, account_deletion: accountDeletion.configured, data_export: dataExport.configured, beta_invites: betaInvites.configured, chatwoot: Boolean(chatwoot), notification_templates: Object.keys(notificationTemplates).length }));
   });
 
   // Apaga os registros de deduplicacao vencidos. INBOUND_CLEANUP_INTERVAL_MS=0 desliga.

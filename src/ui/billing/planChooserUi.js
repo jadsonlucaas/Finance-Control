@@ -5,6 +5,52 @@ import {
   renderPlanChooser,
   stripCheckoutReturn
 } from './planChooserModel.js';
+import { APP_CHANNEL } from '../../core/brand.js';
+import { INVITE_LINK_PARAM, inviteErrorMessage, normalizeInviteCode, PENDING_INVITE_KEY } from '../../services/betaInvites.js';
+
+const CHECKOUT_TEST_KEY = 'finance-control-checkout-test-v1';
+
+/**
+ * Link de convite (?convite=BETA-XXXX-XXXX): guarda o código na sessão e limpa a URL.
+ * ?checkout=teste mantém o botão do Stripe no beta (testes internos de cobrança).
+ */
+export function captureInviteFromUrl(target = globalThis) {
+  try {
+    const url = new URL(target.location?.href || '');
+    const storage = safeStorage(target);
+    let changed = false;
+    if (url.searchParams.has(INVITE_LINK_PARAM)) {
+      const code = normalizeInviteCode(url.searchParams.get(INVITE_LINK_PARAM));
+      if (code) storage?.setItem(PENDING_INVITE_KEY, code);
+      url.searchParams.delete(INVITE_LINK_PARAM);
+      changed = true;
+    }
+    if (url.searchParams.get('checkout') === 'teste') {
+      storage?.setItem(CHECKOUT_TEST_KEY, '1');
+      url.searchParams.delete('checkout');
+      changed = true;
+    }
+    if (changed) target.history?.replaceState?.(null, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // URL ou storage indisponivel: segue sem convite.
+  }
+}
+
+function readSession(target, key) {
+  try {
+    return safeStorage(target)?.getItem(key) || '';
+  } catch {
+    return '';
+  }
+}
+
+function clearSession(target, key) {
+  try {
+    safeStorage(target)?.removeItem(key);
+  } catch {
+    // ignora
+  }
+}
 
 function safeStorage(target) {
   try {
@@ -42,6 +88,9 @@ export function installPlanChooser(target = globalThis, options = {}) {
     return element;
   };
   const field = (name) => root().querySelector(`[data-plan-field="${name}"]`);
+  captureInviteFromUrl(target);
+  const invitesSdk = options.invites ?? target.betaInvitesSdk;
+  const channel = options.channel ?? APP_CHANNEL;
 
   const model = createPlanChooserModel({
     onboarding: options.onboarding ?? target.accountOnboardingSdk,
@@ -54,14 +103,25 @@ export function installPlanChooser(target = globalThis, options = {}) {
       name: field('name')?.value || '',
       country: field('country')?.value || '',
       phone: field('phone')?.value || '',
-      consent: Boolean(field('consent')?.checked)
-    })
+      consent: Boolean(field('consent')?.checked),
+      invite: field('invite')?.value
+    }),
+    invites: invitesSdk?.redeem ? { redeem: (code) => invitesSdk.redeem(code), errorMessage: inviteErrorMessage } : null,
+    // No beta o Premium entra por convite; ?checkout=teste devolve o botao do Stripe (testes internos).
+    inviteOnly: channel === 'beta' && readSession(target, CHECKOUT_TEST_KEY) !== '1',
+    pendingInvite: () => readSession(target, PENDING_INVITE_KEY),
+    onInviteRedeemed: () => {
+      clearSession(target, PENDING_INVITE_KEY);
+      target.financeApp?.planGate?.refresh?.();
+      target.financeApp?.whatsappLinkActiveUi?.refresh?.();
+    }
   });
 
   documentRef.addEventListener('click', (event) => {
     const action = event.target.closest?.('[data-plan-action]')?.dataset.planAction;
     if (!action) return;
     if (action === 'premium') model.choosePremium();
+    if (action === 'invite') model.redeemInvite();
     if (action === 'free' || action === 'close') model.close();
     if (action === 'go-whatsapp') {
       model.close();
@@ -81,7 +141,12 @@ export function installPlanChooser(target = globalThis, options = {}) {
       setTimeout(() => target.financeApp?.planGate?.refresh?.(), 5000);
       return;
     }
-    if (takePlanChoicePending(target, uid)) model.open({ waitFor: target.__financeSignupInFlight });
+    if (takePlanChoicePending(target, uid)) {
+      model.open({ waitFor: target.__financeSignupInFlight });
+      return;
+    }
+    // Chegou por um link de convite e ja tinha conta: abre direto com o codigo preenchido.
+    if (readSession(target, PENDING_INVITE_KEY)) model.open();
   };
   target.addEventListener?.('financeAccessActive', (event) => onAccessActive(event?.detail?.uid || getUid()));
   // Se o acesso ja foi liberado antes deste modulo carregar.
