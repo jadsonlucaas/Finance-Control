@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { installSettingsPanelCards, matchSettingsPanel } from '../../src/ui/settings/settingsPanelCards.js';
+import { createSettingsPanelCards, installSettingsPanelCards, matchSettingsPanel } from '../../src/ui/settings/settingsPanelCards.js';
 
 function panelWithTitle(text) {
   return { querySelector: (selector) => (selector === 'h3' ? { textContent: text } : null) };
@@ -39,5 +39,21 @@ describe('settingsPanelCards', () => {
     expect(typeof first.apply).toBe('function');
     expect(installSettingsPanelCards(target)).toBe(first);
     expect(installSettingsPanelCards({})).toBeNull();
+  });
+
+  it('cartão já montado acompanha o título do painel quando o idioma volta para português', () => {
+    const h3 = { textContent: 'Categorías principales', parentElement: { querySelector: () => ({ textContent: 'Grupos que organizam as categorias.' }) } };
+    const title = { textContent: 'Categorías principales' };
+    const desc = { textContent: 'Grupos que organizam as categorias.' };
+    const attrs = {};
+    const summary = { querySelector: (sel) => (sel === '.settings-card-title' ? title : desc), setAttribute: (name, value) => { attrs[name] = value; } };
+    const panel = { dataset: {}, querySelector: (sel) => (sel === 'h3' ? h3 : sel === ':scope > .settings-card-summary' ? summary : null) };
+    const target = { document: { querySelectorAll: () => [panel], querySelector: () => null } };
+    const cards = createSettingsPanelCards(target);
+    // O tradutor da tela restaurou o título original em português.
+    h3.textContent = 'Categorias Macro';
+    cards.apply();
+    expect(title.textContent).toBe('Categorias Macro');
+    expect(attrs['aria-label']).toMatch(/Categorias Macro$/);
   });
 });

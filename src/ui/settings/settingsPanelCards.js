@@ -6,6 +6,8 @@
 // ao abrir, ele é movido para dentro da janela; ao fechar, volta para o lugar.
 // Assim nenhuma regra de cadastro muda, só a apresentação.
 
+import { onLocaleChange } from '../../core/i18n.js';
+
 const PANEL_SELECTOR = '#view-configuracoes .space-y-6 > .bg-surface';
 const MODAL_ID = 'settings-panel-modal';
 
@@ -117,6 +119,15 @@ export function createSettingsPanelCards(target = globalThis) {
     if (panel === openPanel) return;
     const existing = panel.querySelector(':scope > .settings-card-summary');
     if (existing) {
+      // O cartão copia o título do painel. Se o idioma mudou depois (ex.: o navegador
+      // lembrava o espanhol de outra conta), o título do painel volta ao idioma certo
+      // e o cartão acompanha.
+      const title = existing.querySelector('.settings-card-title');
+      const nextTitle = panelTitleElement(panel)?.textContent?.replace(/\s+/g, ' ').trim() || '';
+      if (title && nextTitle && title.textContent !== nextTitle) {
+        title.textContent = nextTitle;
+        existing.setAttribute('aria-label', `${translate('Abrir')} ${nextTitle}`);
+      }
       // O painel pode ter trocado o subtítulo; mantém o cartão em dia.
       const desc = existing.querySelector('.settings-card-desc');
       const nextDesc = panelSubtitle(panel, config);
@@ -221,6 +232,9 @@ export function createSettingsPanelCards(target = globalThis) {
     }
     lastFocus = null;
   }
+
+  // Depois que o tradutor da tela troca o idioma, os cartões releem os títulos.
+  onLocaleChange(() => schedule());
 
   return {
     apply,
