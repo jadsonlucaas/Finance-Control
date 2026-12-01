@@ -240,13 +240,13 @@ export function renderTrendChartByDashboardFilter() {
       : 'Fluxo Financeiro Mensal';
   }
 
-  // Com um mes so, os gastos do dia ficam no grafico do saldo (cartao do topo); este bloco some.
+  // O cartao do topo mostra os gastos do dia (um mes) ou o fluxo por mes (varios meses);
+  // quando ele esta na tela, este bloco some para o grafico nao aparecer duas vezes.
   const trendCard = trendCanvas.closest('.glass');
-  const heroShowsDaily = data.mode === 'daily'
-    && !document.getElementById('dashboard-trajectory')?.classList.contains('hidden')
-    && Boolean(document.getElementById('dashboard-trajectory'));
-  trendCard?.classList.toggle('hidden', heroShowsDaily);
-  if (heroShowsDaily) {
+  const hero = document.getElementById('dashboard-trajectory');
+  const heroShowsTrend = Boolean(hero) && !hero.classList.contains('hidden');
+  trendCard?.classList.toggle('hidden', heroShowsTrend);
+  if (heroShowsTrend) {
     destroyDashboardChart('trend');
     return;
   }

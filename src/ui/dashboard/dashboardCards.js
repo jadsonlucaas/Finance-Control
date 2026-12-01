@@ -272,7 +272,9 @@ export function renderDashboardSummaryFromBase(aggregations = getDashboardAggreg
       entradas: getDashboardBaseEntradas(),
       saidas: getDashboardBaseSaidas(),
       // Gastos do dia entram como barras no grafico do saldo (mesmos numeros do antigo "Gastos Diarios").
-      daily: trend?.mode === 'daily' ? trend.daily : null
+      daily: trend?.mode === 'daily' ? trend.daily : null,
+      // Com varios meses no filtro, o mesmo grafico mostra entradas, saidas e sobra por mes.
+      monthly: trend?.mode !== 'daily' ? trend?.monthly : null
     });
   } catch (error) {
     // O cartao de trajetoria e complementar: se falhar, os numeros do mes continuam na tela.

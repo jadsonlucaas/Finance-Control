@@ -435,6 +435,15 @@ export const DASHBOARD_MESSAGES = Object.freeze({
   'Clique para ver os gastos': 'Haz clic para ver los gastos',
   'Toque de novo para ver os gastos': 'Toca de nuevo para ver los gastos',
   'Saldo e gastos por dia. Use as setas para trocar o dia e Enter para ver os gastos.': 'Saldo y gastos por día. Usa las flechas para cambiar de día y Enter para ver los gastos.',
+  // --- Grafico do periodo (varios meses) ---
+  'Sobra no período': 'Sobrante del período',
+  'Período no azul': 'Período en positivo',
+  'Média por mês:': 'Media por mes:',
+  'A pagar no período': 'Por pagar en el período',
+  'Nada em aberto no período': 'Nada pendiente en el período',
+  'Clique para ver o mês': 'Haz clic para ver el mes',
+  'Toque de novo para ver o mês': 'Toca de nuevo para ver el mes',
+  'Entradas, saídas e sobra por mês. Use as setas para trocar o mês e Enter para ver o mês.': 'Ingresos, gastos y sobrante por mes. Usa las flechas para cambiar de mes y Enter para ver el mes.',
   // --- Distribuicao dos gastos ---
   'Por categoria': 'Por categoría',
   'Por pessoa': 'Por persona',
