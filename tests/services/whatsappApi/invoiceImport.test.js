@@ -133,3 +133,46 @@ describe('whatsapp-api: limite diario de documentos', () => {
     expect(usage.documents).toBe(2);
   });
 });
+
+describe('whatsapp-api: fatura nao duplica o que ja foi lancado', () => {
+  it('deixa de fora as compras ja lancadas no app e avisa no resumo', async () => {
+    const { call, records } = setup({ phone: PHONE_BR });
+    // Lancadas enquanto gastava: iFood no dia (valor igual), Netflix 2 dias depois, parcela 3/10 dos moveis.
+    await call('acoes/preparar', { acao: 'registrar_despesa', dados: { descricao: 'iFood', valor: 52.9, data: '2026-11-03' } });
+    await call('acoes/preparar', { acao: 'registrar_despesa', dados: { descricao: 'Netflix', valor: 39.9, data: '2026-11-09' } });
+    await call('acoes/preparar', { acao: 'registrar_despesa', dados: { descricao: 'Moveis', parcelas: 10, valor_parcela: 250, vencimento: '2026-10-10' } });
+    // Mesmo valor, mas muito longe da data: nao e a mesma compra.
+    await call('acoes/preparar', { acao: 'registrar_despesa', dados: { descricao: 'Uber antigo', valor: 23.4, data: '2026-09-01' } });
+    const before = (await records()).length;
+
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    expect(prepared.body.status).toBe('aguardando_confirmacao');
+    expect(prepared.body.itens).toBe(2);
+    expect(prepared.body.ja_lancadas).toBe(3);
+    expect(prepared.body.resposta_usuario).toContain('Já lançadas no app (não vou duplicar): 3 compras');
+    expect(prepared.body.resposta_usuario).toContain('Lanço as 2 compras novas no cartão');
+    expect(prepared.body.resposta_usuario.length).toBeLessThanOrEqual(1000);
+
+    const confirmed = await call('acoes/confirmar', {});
+    expect(confirmed.body.resposta_usuario).toContain('3 já estavam no app e não foram duplicadas');
+    const added = (await records()).slice(before).map((record) => record.description).sort();
+    expect(added).toEqual(['IOF compra internacional', 'UBER *TRIP']);
+  });
+
+  it('se tudo ja foi lancado, nao prepara nada', async () => {
+    const { call, records } = setup({ phone: PHONE_BR });
+    const dados = { cartao: 'Nubank', vencimento: '2026-12-10', itens: [{ descricao: 'Padaria', valor: 12.5, data: '2026-11-20' }] };
+    await call('acoes/preparar', { acao: 'registrar_despesa', dados: { descricao: 'Padaria', valor: 12.5, data: '2026-11-21' } });
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados });
+    expect(prepared.body.status).toBe('nada_a_lancar');
+    expect(prepared.body.resposta_usuario).toContain('não há nada novo para lançar');
+    expect(await records()).toHaveLength(1);
+  });
+
+  it('avisa quando a fatura ja foi lancada como um valor so', async () => {
+    const { call } = setup({ phone: PHONE_BR });
+    await call('acoes/preparar', { acao: 'registrar_despesa', dados: { descricao: 'Fatura Nubank', valor: 389.7, vencimento: '2026-12-10' } });
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    expect(prepared.body.resposta_usuario).toContain('Atenção: já existe "Fatura Nubank" de R$ 389,70');
+  });
+});

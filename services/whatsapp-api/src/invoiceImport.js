@@ -145,8 +145,64 @@ export function buildInvoiceRecords(invoice, { lookups, nowIso, base }) {
     const suffix = item.parcela && !/\(\d+\/\d+\)\s*$/.test(item.descricao) ? ` (${item.parcela.current}/${item.parcela.total})` : '';
     const description = `${item.descricao}${suffix}`.slice(0, MAX_TEXT);
     const category = autoExpenseCategory(lookups.catalog, { descricao: item.descricao, categoria: item.categoria });
+    item.category_name = category.category_name;
     return { ...common, description, amount: item.valor, occurred_date: item.data, category_name: category.category_name, macro_category: category.macro_category };
   });
+}
+
+const MATCH_DAYS = 3;
+
+function dayNumber(iso) {
+  return isDate(String(iso || '')) ? Math.round(Date.parse(`${iso}T00:00:00Z`) / 86_400_000) : NaN;
+}
+
+function closeDates(a, b, days = MATCH_DAYS) {
+  const diff = Math.abs(dayNumber(a) - dayNumber(b));
+  return Number.isFinite(diff) && diff <= days;
+}
+
+function looksInstallment(record) {
+  return record.is_installment === true || Number(record.total_installments) > 1 || /\(\d+\/\d+\)\s*$/.test(String(record.description || ''));
+}
+
+/**
+ * Compras da fatura que o usuario ja lancou no app (ou pelo WhatsApp) enquanto gastava.
+ * Casamento: mesmo valor (centavos) e
+ *   - data da compra a ate 3 dias, ou
+ *   - lancamento ja no vencimento desta fatura, ou
+ *   - parcela (n/t) com parcela lancada na mesma competencia.
+ * Cada lancamento existente casa com uma compra so. Devolve { matched: Set<indice>, totalRecord }.
+ */
+export function matchExistingRecords(invoice, existing = []) {
+  const competence = invoice.vencimento.slice(0, 7);
+  const pool = existing.filter((record) => record && record.type === 'saida' && record.archived !== true
+    && !String(record.id || '').startsWith('fatura_') && Number.isFinite(Number(record.amount)));
+  const used = new Set();
+  const matched = new Map();
+  const cents = (value) => Math.round(Number(value) * 100);
+  const rules = [
+    (item, record) => item.data !== invoice.vencimento && closeDates(item.data, record.occurred_date),
+    (item, record) => record.due_date === invoice.vencimento,
+    (item, record) => Boolean(item.parcela) && looksInstallment(record) && (record.competence === competence || String(record.due_date || '').slice(0, 7) === competence),
+    (item, record) => item.data === invoice.vencimento && String(record.competence || '') === competence && closeDates(record.occurred_date, invoice.vencimento, 40)
+  ];
+  // Regra mais forte primeiro para todas as compras, depois as mais fracas.
+  for (const rule of rules) {
+    invoice.charges.forEach((item, index) => {
+      if (matched.has(index)) return;
+      const found = pool.find((record) => !used.has(record.id) && cents(record.amount) === cents(item.valor) && rule(item, record));
+      if (found) {
+        used.add(found.id);
+        matched.set(index, found);
+      }
+    });
+  }
+  // A fatura inteira ja lancada como um valor so ("Fatura Nubank")?
+  const total = invoice.declaredTotal || round2(invoice.chargesTotal - invoice.creditsTotal);
+  const totalRecord = pool.find((record) => !used.has(record.id)
+    && Math.abs(Number(record.amount) - total) <= Math.max(1, total * 0.01)
+    && (String(record.due_date || '').slice(0, 7) === competence || record.competence === competence)) || null;
+  return { matched, totalRecord };
 }
 
 function categoryLabel(name, es) {
@@ -158,7 +214,7 @@ function categoryLabel(name, es) {
  * Resumo da fatura para o usuario confirmar (curto: ate ~1000 caracteres para caber nos botoes).
  * records: os lancamentos ja montados (com categoria resolvida).
  */
-export function invoiceSummary(invoice, records, locale = 'pt-BR') {
+export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = new Map(), totalRecord = null } = {}) {
   const es = String(locale || '').toLowerCase().startsWith('es');
   const due = formatDate(invoice.vencimento);
   const card = invoice.cartao;
@@ -171,10 +227,9 @@ export function invoiceSummary(invoice, records, locale = 'pt-BR') {
     : `Fatura${card ? ` ${card}` : ''}, vence em ${due}: ${formatMoney(total)} (${count} ${count === 1 ? 'compra' : 'compras'}).`);
 
   // Categorias calculadas pelos itens (mesmo no modo total, para a analise).
-  const itemRecords = invoice.modo === 'total' ? null : records;
   const byCategory = new Map();
-  invoice.charges.forEach((item, index) => {
-    const name = itemRecords ? itemRecords[index].category_name : item.categoria;
+  invoice.charges.forEach((item) => {
+    const name = item.category_name || item.categoria;
     const label = categoryLabel(name, es);
     byCategory.set(label, round2((byCategory.get(label) || 0) + item.valor));
   });
@@ -214,14 +269,35 @@ export function invoiceSummary(invoice, records, locale = 'pt-BR') {
       : `Obs.: a soma lida (${formatMoney(computed)}) não bate com o total da fatura; confira antes de confirmar.`);
   }
 
+  if (invoice.modo !== 'total' && matched.size) {
+    const skipped = [...matched.keys()].map((index) => invoice.charges[index]);
+    const sum = round2(skipped.reduce((acc, item) => acc + item.valor, 0));
+    const names = skipped.slice(0, 3).map((item) => `${item.descricao.slice(0, 24)} ${formatMoney(item.valor)}`).join('; ');
+    lines.push(es
+      ? `Ya apuntadas en la app (no se duplican): ${skipped.length} ${skipped.length === 1 ? 'compra' : 'compras'}, ${formatMoney(sum)}${names ? ` (${names}${skipped.length > 3 ? '…' : ''})` : ''}.`
+      : `Já lançadas no app (não vou duplicar): ${skipped.length} ${skipped.length === 1 ? 'compra' : 'compras'}, ${formatMoney(sum)}${names ? ` (${names}${skipped.length > 3 ? '…' : ''})` : ''}.`);
+  }
+  if (totalRecord) {
+    const what = String(totalRecord.description || '').slice(0, 30);
+    lines.push(es
+      ? `Ojo: ya existe "${what}" de ${formatMoney(Number(totalRecord.amount))}, parecido al total de esta factura; si apuntas las compras, contará dos veces.`
+      : `Atenção: já existe "${what}" de ${formatMoney(Number(totalRecord.amount))}, parecido com o total desta fatura; se lançar as compras, vai contar duas vezes.`);
+  }
+
+  if (!records.length) {
+    lines.push(es ? 'Todas las compras ya estaban apuntadas: no hay nada nuevo que apuntar.' : 'Todas as compras já estavam lançadas: não há nada novo para lançar.');
+    return lines.join('\n');
+  }
   if (invoice.modo === 'total') {
     lines.push(es
       ? `¿Apunto un solo gasto de ${formatMoney(records[0].amount)} con vencimiento ${due}? ¿Confirmas? (sí/no)`
       : `Lanço um único gasto de ${formatMoney(records[0].amount)} com vencimento ${due}? Confirma? (sim/não)`);
   } else {
+    const n = records.length;
+    const novas = matched.size ? (es ? (n === 1 ? ' nueva' : ' nuevas') : (n === 1 ? ' nova' : ' novas')) : '';
     lines.push(es
-      ? `¿Apunto las ${count} compras en la tarjeta con vencimiento ${due}? ¿Confirmas? (sí/no)`
-      : `Lanço as ${count} compras no cartão com vencimento ${due}? Confirma? (sim/não)`);
+      ? `¿Apunto ${n === 1 ? 'la compra' : `las ${n} compras`}${novas} en la tarjeta con vencimiento ${due}? ¿Confirmas? (sí/no)`
+      : `Lanço ${n === 1 ? 'a compra' : `as ${n} compras`}${novas} no cartão com vencimento ${due}? Confirma? (sim/não)`);
   }
   return lines.join('\n');
 }
@@ -236,8 +312,8 @@ export function invoiceConfirmation(meta, locale = 'pt-BR') {
       : `Anotado: fatura${meta.cartao ? ` ${meta.cartao}` : ''} de ${formatMoney(meta.valor)}, vence em ${due}.`;
   }
   return es
-    ? `Listo: ${meta.quantidade} compras de la factura${meta.cartao ? ` ${meta.cartao}` : ''} apuntadas (${formatMoney(meta.valor)}), vencimiento ${due}. Puedes verlas en la app.`
-    : `Pronto: ${meta.quantidade} compras da fatura${meta.cartao ? ` ${meta.cartao}` : ''} lançadas (${formatMoney(meta.valor)}), vencimento ${due}. Dá para ver tudo no app.`;
+    ? `Listo: ${meta.quantidade} ${meta.quantidade === 1 ? 'compra' : 'compras'} de la factura${meta.cartao ? ` ${meta.cartao}` : ''} apuntadas (${formatMoney(meta.valor)}), vencimiento ${due}.${meta.ja_lancadas ? ` ${meta.ja_lancadas} ya estaban en la app y no se duplicaron.` : ''} Puedes verlas en la app.`
+    : `Pronto: ${meta.quantidade} ${meta.quantidade === 1 ? 'compra' : 'compras'} da fatura${meta.cartao ? ` ${meta.cartao}` : ''} lançadas (${formatMoney(meta.valor)}), vencimento ${due}.${meta.ja_lancadas ? ` ${meta.ja_lancadas} já estavam no app e não foram duplicadas.` : ''} Dá para ver tudo no app.`;
 }
 
 export function invoiceAlreadyImported(locale = 'pt-BR') {
