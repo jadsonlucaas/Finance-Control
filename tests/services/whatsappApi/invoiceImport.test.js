@@ -176,3 +176,48 @@ describe('whatsapp-api: fatura nao duplica o que ja foi lancado', () => {
     expect(prepared.body.resposta_usuario).toContain('Atenção: já existe "Fatura Nubank" de R$ 389,70');
   });
 });
+
+describe('whatsapp-api: fatura - categorias e linhas', () => {
+  it('usa a categoria que o usuario ja usa para o mesmo estabelecimento e entende o tipo da linha', async () => {
+    const { call, records } = setup({ phone: PHONE_BR });
+    // Historico: Geralds Burger ja foi lancado como Lazer pelo usuario.
+    await call('acoes/preparar', { acao: 'registrar_despesa', dados: { descricao: 'Geralds Burger', valor: 30, categoria: 'Lazer', data: '2026-10-01' } });
+    const before = (await records()).length;
+    const dados = {
+      cartao: 'Bradesco', vencimento: '2026-12-01', total: 400, moeda: 'BRL',
+      itens: [
+        { descricao: 'GERALDS BURGER LTDA', valor: 45, data: '2026-11-10', tipo: 'compra', categoria: 'Outros' },
+        { descricao: 'UBER *TRIP HELP.UBER.COM', valor: 18, data: '2026-11-11', tipo: 'compra', categoria: 'Outros' },
+        { descricao: 'AUTO POSTO INTERLAGOS', valor: 50, data: '2026-11-12', tipo: 'compra', categoria: 'Outros' },
+        { descricao: 'BRANDAO COLCHOES 01/21', valor: 287, data: '2026-11-13', tipo: 'parcela', categoria: 'Outros' },
+        { descricao: 'PAGTO. POR DEB EM C/C', valor: -2321.93, data: '2026-11-05', tipo: 'pagamento', categoria: 'Outros' }
+      ]
+    };
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados });
+    expect(prepared.body.itens).toBe(4);
+    expect(prepared.body.resposta_usuario).not.toContain('Créditos');
+    expect(prepared.body.resposta_usuario).not.toContain('não bate');
+    await call('acoes/confirmar', {});
+    const added = Object.fromEntries((await records()).slice(before).map((record) => [record.description, record.category_name]));
+    expect(added).toEqual({
+      'GERALDS BURGER LTDA': 'Lazer',
+      'UBER *TRIP HELP.UBER.COM': 'Transporte',
+      'AUTO POSTO INTERLAGOS': 'Transporte',
+      'BRANDAO COLCHOES (1/21)': 'Outros'
+    });
+  });
+
+  it('avisa quando a moeda da fatura e diferente da conta', async () => {
+    const { call } = setup();
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: { ...FATURA, moeda: 'USD' } });
+    expect(prepared.body.resposta_usuario).toContain('la factura está en USD y tu cuenta en BRL');
+  });
+
+  it('documento/autorizar devolve as categorias do usuario (sem as de reserva)', async () => {
+    const { call } = setup();
+    const body = (await call('documento/autorizar', {})).body;
+    expect(body.categorias).toContain('Alimentação');
+    expect(body.categorias).toContain('Transporte');
+    expect(body.categorias).not.toContain('Investimentos');
+  });
+});

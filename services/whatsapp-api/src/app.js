@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ApiError, classifyDependencyError, serviceUnavailableMessage } from './errors.js';
 import { isAuthorized } from './auth.js';
 import { createActionService } from './actions.js';
-import { buildOpcoes } from './references.js';
+import { buildOpcoes, buildReferenceCatalog } from './references.js';
 import { createLinkService } from './links.js';
 import { accessMessage, createAccessPolicy } from './access.js';
 import { createBillingService, verifyStripeSignature } from './billing.js';
@@ -212,9 +212,18 @@ export function createApp({
     // Antes de ler um comprovante/fatura com IA (custo): Premium (access.assert) + teto diario.
     // O n8n chama esta rota e so manda o arquivo para a IA se vier permitido: true.
     'documento/autorizar': async (uid, body, prefs) => {
+      const normalizeMacro = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
       const check = await daily.hit('documents', uid, now());
       if (!check.allowed) return { permitido: false, limite: check.limit, mensagem: documentLimitMessage(check.limit, prefs.locale) };
-      return { permitido: true, ...(check.limit ? { restantes_hoje: Math.max(check.limit - check.used, 0) } : {}) };
+      // Categorias do proprio usuario: a IA escolhe entre elas ao ler a fatura/comprovante.
+      let categorias = [];
+      try {
+        const catalog = buildReferenceCatalog(await store.listReferenceRecords(uid));
+        categorias = [...new Set(catalog.categorias.filter((item) => normalizeMacro(item.macro) !== 'reserva').map((item) => item.nome))].slice(0, 80);
+      } catch {
+        // Sem catalogo: o n8n usa a lista padrao.
+      }
+      return { permitido: true, categorias, ...(check.limit ? { restantes_hoje: Math.max(check.limit - check.used, 0) } : {}) };
     },
     opcoes: async (uid, body, prefs) => {
       const [references, records] = await Promise.all([store.listReferenceRecords(uid), recordsFrom(uid, recentStart(prefs))]);
