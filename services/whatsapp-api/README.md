@@ -60,6 +60,7 @@ Mesmo com Premium ou cortesia, cada conta tem um teto por dia (dia UTC, o mesmo 
 | --- | --- | --- |
 | `WHATSAPP_DAILY_MESSAGE_LIMIT` | `100` | Mensagens novas por dia. Acima disso, `mensagem/registrar` devolve `{ duplicada: false, limite_atingido: true, mensagem }` para o n8n responder sem chamar o agente. |
 | `WHATSAPP_DAILY_TOOL_LIMIT` | `400` | Ferramentas por dia. Acima disso, as rotas respondem 429 `DAILY_LIMIT_REACHED` com a mensagem no idioma do usuário (proteção contra loop do agente). |
+| `WHATSAPP_DAILY_DOCUMENT_LIMIT` | `20` | Comprovantes/faturas (imagem ou PDF) lidos com IA por dia. A rota `documento/autorizar` responde `permitido: false` com a mensagem pronta quando passa do teto. |
 
 `0` desliga o limite. A contagem fica em memória e, quando a conta aparece pela primeira vez no dia, parte do que já está gravado no consumo do dia (reiniciar a API não zera). `notificacoes/parar` não conta.
 
@@ -218,7 +219,7 @@ docker run -d --name financecontrol_whatsapp_api_dev --network <rede-do-n8n> \
 2. Gere `WHATSAPP_API_KEY` com `openssl rand -hex 32`. Use uma chave **nova**, sem reaproveitar a da API readonly.
 3. (Opcional) `WHATSAPP_PHONE_LINKS`: vínculos manuais de reserva. Novos usuários se vinculam pelo app.
 4. (Opcional) `WHATSAPP_ACCESS_MODE`: `open` (padrão) ou `entitlement` (exige assinatura ou cortesia).
-5. (Opcional) `WHATSAPP_DAILY_MESSAGE_LIMIT` e `WHATSAPP_DAILY_TOOL_LIMIT`: teto diário por usuário (padrão 100 e 400; `0` desliga).
+5. (Opcional) `WHATSAPP_DAILY_MESSAGE_LIMIT`, `WHATSAPP_DAILY_TOOL_LIMIT` e `WHATSAPP_DAILY_DOCUMENT_LIMIT`: teto diário por usuário (padrão 100, 400 e 20; `0` desliga).
 5. (Opcional) `STRIPE_WEBHOOK_SECRET_FILE`: segredo de assinatura do endpoint do webhook no Stripe (`whsec_...`), como secret do Portainer.
 6. Forneça a service account com `FIREBASE_SERVICE_ACCOUNT_JSON` ou com um arquivo montado em `GOOGLE_APPLICATION_CREDENTIALS`.
 
@@ -273,3 +274,12 @@ O n8n chama de hora em hora (com `x-api-key`):
 Regras: só usuários com `notification_settings/{uid}.whatsapp_consent = granted`, vínculo ativo e acesso Premium; uma vez por dia, a partir de `send_hour` (fuso da conta) até 21h. Tipos: contas a vencer (hoje até hoje+1/3/7 dias), vencidas (até 7 dias atrás), orçamento 80%/100% do mês, resumo do mês anterior (dias 1 a 3). Cada aviso tem uma chave e nunca se repete (`notification_deliveries`, +120 dias). Nada de texto, valor ou telefone em claro fica gravado.
 
 Janela de 24h: `mensagem/registrar` grava `last_inbound_at` no vínculo. Dentro de 23h30 vai `texto` (`template: null`). Fora dela só sai com template aprovado na Meta, configurado em `NOTIFICATION_TEMPLATES` (ou `_FILE`), por exemplo `{"due_soon":{"pt-BR":"fc_contas_a_vencer","es-ES":"fc_facturas_por_vencer"}}`; sem template o aviso fica para outro dia (`resumo.aguardando_template`). Parâmetros por tipo: `due_soon` [quantidade, total, primeiro vencimento dd/mm]; `overdue` [quantidade, total]; `budget` [categoria, percentual, usado, limite]; `monthly_summary` [mês, receitas, despesas, saldo].
+
+## Comprovantes e faturas (imagem ou PDF)
+
+O n8n lê o arquivo com IA e usa duas rotas:
+
+- `documento/autorizar`: chamada antes de mandar o arquivo para a IA. Exige Premium (como as demais) e conta no teto diário `WHATSAPP_DAILY_DOCUMENT_LIMIT`. Responde `{ permitido: true }` ou `{ permitido: false, mensagem }`.
+- `acoes/preparar` com `acao: "importar_fatura"`: recebe os itens lidos da fatura (`cartao`, `vencimento`, `total`, `itens[{descricao, valor, data, parcela, categoria}]`, `modo` `itens` ou `total`) e devolve o resumo (`resposta_usuario`) aguardando "sim". Nada é gravado antes de `acoes/confirmar`. Pagamento da fatura anterior e créditos/estornos não viram lançamento; a mesma fatura enviada de novo responde `409 INVOICE_ALREADY_IMPORTED`. Compras que o usuário já lançou (mesmo valor e data a até 3 dias, já no vencimento da fatura, ou parcela da mesma competência) ficam de fora e aparecem no resumo; se não sobrar nada, responde `status: "nada_a_lancar"`.
+
+Comprovantes avulsos viram um cadastro normal (`registrar_despesa`/`registrar_receita`) feito pelo agente. O conteúdo dos arquivos não é gravado em log.

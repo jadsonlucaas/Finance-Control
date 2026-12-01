@@ -63,7 +63,7 @@ describe('whatsapp-api: limite diario por usuario', () => {
 
     const limiter = createDailyLimiter({ limits: { messages: 0, tool_calls: 0 } });
     for (let index = 0; index < 1000; index += 1) expect((await limiter.hit('messages', UID)).allowed).toBe(true);
-    expect(createDailyLimiter().limits).toEqual({ messages: 100, tool_calls: 400 });
+    expect(createDailyLimiter().limits).toEqual({ messages: 100, tool_calls: 400, documents: 20 });
   });
 
   it('falha ao ler o consumo do dia nao bloqueia ninguem', async () => {

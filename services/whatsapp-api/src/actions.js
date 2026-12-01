@@ -8,12 +8,13 @@ import { installmentConfirmation, registrationConfirmation } from './confirmatio
 import { addMonthsClamped, createInstallmentSeries } from '../../../src/domain/installmentSeries.js';
 import { toPublicRecord } from './queries.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
+import { buildInvoiceRecords, invoiceAlreadyImported, invoiceConfirmation, invoiceKey, invoiceSummary, matchExistingRecords, normalizeInvoice } from './invoiceImport.js';
 import { autoExpenseCategory, autoPaymentMethod, buildPaymentMethods, buildReferenceCatalog, canonicalPaymentMethod, resolveExpenseCategory } from './references.js';
 
 export const PENDING_ACTION_TTL_MS = 10 * 60 * 1000;
 // Uma confirmacao parada em processing por mais que isso (queda do processo) pode ser retomada.
 export const STALE_PROCESSING_MS = 2 * 60 * 1000;
-export const ACTIONS = Object.freeze(['registrar_despesa', 'registrar_receita', 'marcar_pago', 'editar', 'excluir']);
+export const ACTIONS = Object.freeze(['registrar_despesa', 'registrar_receita', 'marcar_pago', 'editar', 'excluir', 'importar_fatura']);
 const SOURCE_CHANNEL = 'future_integration';
 const CREATED_BY_ID = 'whatsapp-api';
 const MAX_TEXT = 140;
@@ -309,7 +310,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     // Formas de pagamento usadas nos ultimos 12 meses bastam; nao precisa do historico inteiro.
     const from = shiftCompetence(now().toISOString().slice(0, 7), -11);
     const [references, records] = await Promise.all([store.listReferenceRecords(uid), store.listFinanceRecords(uid, { from })]);
-    return { catalog: buildReferenceCatalog(references), paymentMethods: buildPaymentMethods(records) };
+    return { catalog: buildReferenceCatalog(references), paymentMethods: buildPaymentMethods(records), records };
   }
 
   // timeZone: fuso do usuario; define a data de "hoje" do lancamento e do pagamento.
@@ -336,7 +337,44 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     if (acao === 'registrar_receita' && dados.parcelas !== undefined && dados.parcelas !== null && dados.parcelas !== '') {
       throw badRequest('INSTALLMENTS_ONLY_FOR_EXPENSES', 'Parcelamento so vale para despesas.');
     }
-    if (isInstallmentPurchase) {
+    if (acao === 'importar_fatura') {
+      // Fatura lida pelo n8n: varios lancamentos (ou um so com o total), gravados so apos o "sim".
+      const invoice = normalizeInvoice(dados);
+      const key = invoiceKey(uid, invoice);
+      const lookups = await loadLookups(uid);
+      const allRecords = buildInvoiceRecords(invoice, {
+        lookups,
+        nowIso,
+        base: { source_mode: 'manual', schema_version: FINANCE_RECORD_SCHEMA_VERSION, source_channel: SOURCE_CHANNEL, created_by_type: 'integration', created_by_id: CREATED_BY_ID }
+      }).map((record) => {
+        const clean = stripUndefined(record);
+        assertValidRecord(clean);
+        return clean;
+      });
+      const allIds = allRecords.map((_, index) => `fatura_${key}_${invoice.modo === 'total' ? 't' : index + 1}`);
+      // Mesma fatura mandada de novo: nao duplica.
+      const knownIds = new Set(lookups.records.map((record) => record.id));
+      if (allIds.some((id) => knownIds.has(id)) || await store.getRecord(uid, allIds[0])) throw invoiceAlreadyImported(prefs.locale);
+      // Compras que o usuario ja lancou enquanto gastava ficam de fora (so no modo itens).
+      const matches = matchExistingRecords(invoice, lookups.records);
+      const keep = (_, index) => invoice.modo === 'total' || !matches.matched.has(index);
+      const records = allRecords.filter(keep);
+      const recordIds = allIds.filter(keep);
+      resumo = invoiceSummary(invoice, records, prefs.locale, matches);
+      if (!records.length) {
+        return { status: 'nada_a_lancar', acao, resumo, resposta_usuario: resumo, itens: 0, ja_lancadas: matches.matched.size };
+      }
+      pending.records = records;
+      pending.record_ids = recordIds;
+      pending.fatura = {
+        modo: invoice.modo,
+        cartao: invoice.cartao,
+        vencimento: invoice.vencimento,
+        quantidade: records.length,
+        valor: Math.round(records.reduce((sum, record) => sum + record.amount, 0) * 100) / 100,
+        ja_lancadas: invoice.modo === 'total' ? 0 : matches.matched.size
+      };
+    } else if (isInstallmentPurchase) {
       const series = buildInstallmentRecords(dados, today, nowIso, await loadLookups(uid), `p_whatsapp_${pending.id}`);
       pending.records = series.installments;
       pending.series = { parent_id: `p_whatsapp_${pending.id}`, total: series.totalAmount, parcelas: series.count };
@@ -390,6 +428,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       confirmation_id: pending.id,
       acao,
       resumo,
+      ...(pending.fatura ? { resposta_usuario: resumo, itens: pending.fatura.quantidade, ja_lancadas: pending.fatura.ja_lancadas } : {}),
       expira_em: pending.expires_at,
       // Cadastro e automatico (o usuario corrige depois, se quiser); pagar/editar/excluir pedem "sim".
       instrucao: 'Mostre o resumo ao usuario e so chame confirmar apos um "sim" explicito.'
@@ -462,7 +501,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     try {
       if (pending.records) {
         const stamp = { idempotency_key: idempotencyKey, correlation_id: pending.correlation_id, created_at: nowIso, updated_at: nowIso, processed_at: nowIso };
-        const items = pending.records.map((record, index) => ({ id: `${receiptId}_${index + 1}`, data: { ...record, ...stamp } }));
+        const items = pending.records.map((record, index) => ({ id: pending.record_ids?.[index] || `${receiptId}_${index + 1}`, data: { ...record, ...stamp } }));
         await store.createRecords(uid, items);
         recordId = items[0].id;
         after = { ...items[0].data, id: recordId };
@@ -512,7 +551,10 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       mensagem: pending.acao === 'excluir' ? 'Lancamento arquivado.' : 'Acao concluida.'
     };
     // Cadastro automatico: frase pronta no idioma do numero; o agente so repassa.
-    if (pending.records) {
+    if (pending.fatura) {
+      result.fatura = pending.fatura;
+      result.resposta_usuario = invoiceConfirmation(pending.fatura, prefs.locale);
+    } else if (pending.records) {
       const lastRecord = pending.records[pending.records.length - 1];
       result.parcelamento = {
         parent_id: pending.series.parent_id,

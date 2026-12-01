@@ -9,13 +9,14 @@ import { ApiError } from './errors.js';
  *
  * - messages:   mensagens novas recebidas no WhatsApp (= execucoes do agente no n8n).
  * - tool_calls: ferramentas chamadas pelo agente (uma mensagem costuma usar 1 a 4).
+ * - documents:  comprovantes e faturas (imagem/PDF) lidos com IA de visao, a parte mais cara.
  *
  * O dia e o dia UTC, o mesmo de users/{uid}/usage/{AAAA-MM}.by_day. A contagem fica em memoria
  * (a API roda com 1 replica) e, na primeira vez que o usuario aparece no dia, parte do que ja
  * esta gravado no documento de consumo: reiniciar a API nao zera o limite.
  * Limite 0 desliga aquele contador.
  */
-export const DEFAULT_DAILY_LIMITS = Object.freeze({ messages: 100, tool_calls: 400 });
+export const DEFAULT_DAILY_LIMITS = Object.freeze({ messages: 100, tool_calls: 400, documents: 20 });
 
 export const DAILY_LIMIT_MESSAGE = 'Você atingiu o limite de uso do assistente por hoje. '
   + 'Amanhã ele volta a responder normalmente. Enquanto isso, você pode lançar e consultar tudo pelo app.';
@@ -25,6 +26,12 @@ export const DAILY_LIMIT_MESSAGE_ES = 'Has alcanzado el límite de uso del asist
 
 export function dailyLimitMessage(locale = '') {
   return String(locale).toLowerCase().startsWith('es') ? DAILY_LIMIT_MESSAGE_ES : DAILY_LIMIT_MESSAGE;
+}
+
+export function documentLimitMessage(limit, locale = '') {
+  return String(locale).toLowerCase().startsWith('es')
+    ? `Has alcanzado el límite de ${limit} documentos leídos por hoy. Mañana puedes enviar más; mientras tanto, escríbeme el gasto o regístralo en la app.`
+    : `Você atingiu o limite de ${limit} documentos lidos por hoje. Amanhã pode mandar mais; enquanto isso, me escreva o gasto ou lance pelo app.`;
 }
 
 export function normalizeDailyLimit(value, fallback) {
@@ -39,7 +46,8 @@ const MAX_USERS = 50_000;
 export function createDailyLimiter({ store, limits = DEFAULT_DAILY_LIMITS, logger } = {}) {
   const config = {
     messages: normalizeDailyLimit(limits.messages, DEFAULT_DAILY_LIMITS.messages),
-    tool_calls: normalizeDailyLimit(limits.tool_calls, DEFAULT_DAILY_LIMITS.tool_calls)
+    tool_calls: normalizeDailyLimit(limits.tool_calls, DEFAULT_DAILY_LIMITS.tool_calls),
+    documents: normalizeDailyLimit(limits.documents, DEFAULT_DAILY_LIMITS.documents)
   };
   // uid -> { day: 'AAAA-MM-DD', messages, tool_calls, seeded: Promise }
   const counters = new Map();
@@ -56,7 +64,7 @@ export function createDailyLimiter({ store, limits = DEFAULT_DAILY_LIMITS, logge
       if (counters.size > MAX_USERS) {
         for (const [key, value] of counters) if (value.day !== day) counters.delete(key);
       }
-      entry = { day, messages: 0, tool_calls: 0, seeded: null };
+      entry = { day, messages: 0, tool_calls: 0, documents: 0, seeded: null };
       // Parte do que ja foi gravado hoje (ex.: depois de reiniciar a API). Falha na leitura nao bloqueia ninguem.
       entry.seeded = (async () => {
         if (typeof store?.getUsage !== 'function') return;
@@ -64,6 +72,7 @@ export function createDailyLimiter({ store, limits = DEFAULT_DAILY_LIMITS, logge
           const saved = (await store.getUsage(uid, month))?.by_day?.[dd] || {};
           entry.messages += Number(saved.messages) || 0;
           entry.tool_calls += Number(saved.tool_calls) || 0;
+          entry.documents += Number(saved.documents) || 0;
         } catch {
           logger?.warn?.(JSON.stringify({ level: 'warn', event: 'daily_limit_seed_failed' }));
         }

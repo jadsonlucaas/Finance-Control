@@ -20,7 +20,7 @@ import { currentCompetence } from './dates.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
 import { createNotificationService } from './notificationService.js';
 import { emptyUsage, enterUsage, saveUsage } from './usage.js';
-import { createDailyLimiter, dailyLimitMessage } from './dailyLimits.js';
+import { createDailyLimiter, dailyLimitMessage, documentLimitMessage } from './dailyLimits.js';
 import {
   buildCategorias,
   buildLancamentos,
@@ -209,6 +209,13 @@ export function createApp({
     },
     // Vencidas de qualquer epoca vem pela consulta de contas em aberto.
     vencimentos: async (uid, body, prefs) => buildVencimentos(await recordsFrom(uid, currentCompetence(now(), prefs.time_zone)), body, now(), prefs.time_zone),
+    // Antes de ler um comprovante/fatura com IA (custo): Premium (access.assert) + teto diario.
+    // O n8n chama esta rota e so manda o arquivo para a IA se vier permitido: true.
+    'documento/autorizar': async (uid, body, prefs) => {
+      const check = await daily.hit('documents', uid, now());
+      if (!check.allowed) return { permitido: false, limite: check.limit, mensagem: documentLimitMessage(check.limit, prefs.locale) };
+      return { permitido: true, ...(check.limit ? { restantes_hoje: Math.max(check.limit - check.used, 0) } : {}) };
+    },
     opcoes: async (uid, body, prefs) => {
       const [references, records] = await Promise.all([store.listReferenceRecords(uid), recordsFrom(uid, recentStart(prefs))]);
       return buildOpcoes(references, records, body);
@@ -371,6 +378,7 @@ export function createApp({
       const run = runWithCurrency(prefs.currency, () => handler(uid, body, prefs));
       // So leituras tem prazo: uma escrita interrompida no meio poderia ser gravada depois da resposta.
       const result = await (readRoutes[name] ? withDeadline(run, readTimeoutMs) : run);
+      if (name === 'documento/autorizar' && result?.permitido) usage.documents = 1;
       status = 200;
       // /despesas e a rota legada com contrato fixo: fica sem o bloco de preferencias.
       return { status, body: name === 'despesas' ? result : withPreferences(result, prefs) };
