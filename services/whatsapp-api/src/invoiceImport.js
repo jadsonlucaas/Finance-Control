@@ -1,0 +1,248 @@
+import { createHash } from 'node:crypto';
+import { ApiError, badRequest } from './errors.js';
+import { isDate } from './dates.js';
+import { formatMoney, parseAmount } from './money.js';
+import { ES_CATEGORIES } from './confirmationText.js';
+import { autoExpenseCategory, canonicalPaymentMethod, normalizeKey } from './references.js';
+
+/**
+ * Fatura de cartao de credito lida pelo WhatsApp (PDF ou foto).
+ *
+ * O n8n extrai os itens com IA e chama acoes/preparar com acao "importar_fatura".
+ * Aqui os itens viram lancamentos (um por compra, ou um so com o total) e um resumo curto
+ * no idioma do usuario. Nada e gravado antes do "sim": a fatura fica como acao pendente.
+ *
+ * dados = {
+ *   cartao?: 'Nubank', vencimento: 'AAAA-MM-DD', total?: 2345.67, forma_pagamento?: 'Cartao Nubank',
+ *   modo?: 'itens' | 'total',
+ *   itens: [{ descricao, valor, data?: 'AAAA-MM-DD', parcela?: '3/10', categoria? }]
+ * }
+ * valor negativo (ou credito/estorno) nao vira lancamento: aparece so no resumo.
+ */
+export const INVOICE_MODES = Object.freeze(['itens', 'total']);
+export const MAX_INVOICE_ITEMS = 300;
+const MAX_TEXT = 140;
+const SUMMARY_CATEGORIES = 4;
+const SUMMARY_LARGEST = 3;
+
+// Pagamento da fatura anterior nao e compra: fica fora da importacao.
+const PAYMENT_LINE = /\b(pagamento|pgto|pago)\b.*\b(recebido|efetuado|fatura|factura|tarjeta|cartao)\b|\bpago de (la )?(factura|tarjeta)\b|\bpagamento (de )?fatura\b/;
+const CREDIT_LINE = /\b(estorno|credito|reembolso|devolucao|devolucion|abono|cashback|desconto|descuento)\b/;
+const FEE_LINE = /\b(anuidade|anualidad|cuota anual|juros|interes(es)?|iof|multa|encargo|encargos|tarifa|comision|seguro|mora)\b/;
+
+function sanitizeText(value) {
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+}
+
+function parseInstallment(value) {
+  const match = /(\d{1,3})\s*(?:\/|de|of)\s*(\d{1,3})/i.exec(String(value ?? ''));
+  if (!match) return null;
+  const current = Number(match[1]);
+  const total = Number(match[2]);
+  if (!current || !total || current > total || total > 120) return null;
+  return { current, total };
+}
+
+function formatDate(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : '';
+}
+
+function round2(value) {
+  return Math.round(value * 100) / 100;
+}
+
+/** Separa compras, creditos e pagamentos; valida o basico sem depender do banco. */
+export function normalizeInvoice(dados = {}) {
+  const vencimento = String(dados.vencimento || '').trim();
+  if (!isDate(vencimento)) throw badRequest('INVOICE_DUE_DATE_REQUIRED', 'Informe o vencimento da fatura (dados.vencimento em AAAA-MM-DD).');
+  const modo = dados.modo === undefined || dados.modo === null || dados.modo === '' ? 'itens' : String(dados.modo);
+  if (!INVOICE_MODES.includes(modo)) throw badRequest('INVALID_INVOICE_MODE', `modo deve ser ${INVOICE_MODES.join(' ou ')}.`);
+  if (!Array.isArray(dados.itens) || !dados.itens.length) throw badRequest('INVOICE_ITEMS_REQUIRED', 'A fatura veio sem compras (dados.itens).');
+  if (dados.itens.length > MAX_INVOICE_ITEMS) throw badRequest('TOO_MANY_INVOICE_ITEMS', `A fatura tem mais de ${MAX_INVOICE_ITEMS} itens.`);
+
+  const charges = [];
+  const credits = [];
+  let payments = 0;
+  dados.itens.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    const descricao = sanitizeText(item.descricao);
+    const amount = parseAmount(item.valor);
+    if (!descricao || !Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 10_000_000) return;
+    const key = normalizeKey(descricao);
+    if (PAYMENT_LINE.test(key)) {
+      payments += 1;
+      return;
+    }
+    if (amount < 0 || item.credito === true || (CREDIT_LINE.test(key) && !FEE_LINE.test(key))) {
+      credits.push({ descricao, valor: round2(Math.abs(amount)) });
+      return;
+    }
+    const data = isDate(String(item.data || '')) && String(item.data) <= vencimento ? String(item.data) : vencimento;
+    const parcela = parseInstallment(item.parcela) || parseInstallment(/\b\d{1,3}\s*\/\s*\d{1,3}\b/.exec(descricao)?.[0]);
+    charges.push({
+      descricao,
+      valor: round2(amount),
+      data,
+      parcela,
+      categoria: sanitizeText(item.categoria),
+      tarifa: FEE_LINE.test(key)
+    });
+  });
+  if (!charges.length) throw badRequest('INVOICE_ITEMS_REQUIRED', 'Nenhuma compra valida encontrada na fatura.');
+
+  const declaredTotal = parseAmount(dados.total);
+  return {
+    cartao: sanitizeText(dados.cartao).slice(0, 40),
+    forma_pagamento: sanitizeText(dados.forma_pagamento),
+    vencimento,
+    modo,
+    charges,
+    credits,
+    payments,
+    declaredTotal: Number.isFinite(declaredTotal) && declaredTotal > 0 ? round2(declaredTotal) : null,
+    chargesTotal: round2(charges.reduce((sum, item) => sum + item.valor, 0)),
+    creditsTotal: round2(credits.reduce((sum, item) => sum + item.valor, 0))
+  };
+}
+
+/** Chave estavel da fatura: mandar o mesmo arquivo de novo nao duplica nada. */
+export function invoiceKey(uid, invoice) {
+  const lines = invoice.charges.map((item) => `${normalizeKey(item.descricao)}|${item.valor.toFixed(2)}|${item.data}`).sort();
+  return createHash('sha256').update(JSON.stringify([uid, invoice.vencimento, normalizeKey(invoice.cartao), lines])).digest('hex').slice(0, 20);
+}
+
+function paymentMethodFor(invoice, paymentMethods) {
+  const wanted = invoice.forma_pagamento || (invoice.cartao ? `Cartão ${invoice.cartao}` : 'Cartão de crédito');
+  // Reaproveita a forma ja usada pelo usuario que cita o cartao ("Nubank" -> "Cartao Nubank").
+  const cardKey = normalizeKey(invoice.cartao);
+  const existing = cardKey ? paymentMethods.find((item) => normalizeKey(item).includes(cardKey)) : '';
+  return existing || canonicalPaymentMethod(paymentMethods, wanted);
+}
+
+/** Lancamentos (sem id) prontos para o contrato de dados. */
+export function buildInvoiceRecords(invoice, { lookups, nowIso, base }) {
+  const paymentMethod = paymentMethodFor(invoice, lookups.paymentMethods);
+  const competence = invoice.vencimento.slice(0, 7);
+  const common = {
+    type: 'saida',
+    payment_method: paymentMethod,
+    due_date: invoice.vencimento,
+    competence,
+    status: 'Em aberto',
+    archived: false,
+    received_at: nowIso,
+    ...base
+  };
+  if (invoice.modo === 'total') {
+    const amount = invoice.declaredTotal || round2(invoice.chargesTotal - invoice.creditsTotal);
+    if (!(amount > 0)) throw badRequest('INVALID_AMOUNT', 'Total da fatura invalido.');
+    const descricao = invoice.cartao ? `Fatura ${invoice.cartao}` : 'Fatura do cartão';
+    const category = autoExpenseCategory(lookups.catalog, { descricao, categoria: '' });
+    return [{ ...common, description: descricao, amount, occurred_date: invoice.vencimento, category_name: category.category_name, macro_category: category.macro_category }];
+  }
+  return invoice.charges.map((item) => {
+    const suffix = item.parcela && !/\(\d+\/\d+\)\s*$/.test(item.descricao) ? ` (${item.parcela.current}/${item.parcela.total})` : '';
+    const description = `${item.descricao}${suffix}`.slice(0, MAX_TEXT);
+    const category = autoExpenseCategory(lookups.catalog, { descricao: item.descricao, categoria: item.categoria });
+    return { ...common, description, amount: item.valor, occurred_date: item.data, category_name: category.category_name, macro_category: category.macro_category };
+  });
+}
+
+function categoryLabel(name, es) {
+  if (!name) return es ? 'Otros' : 'Outros';
+  return es ? ES_CATEGORIES[name] || name : name;
+}
+
+/**
+ * Resumo da fatura para o usuario confirmar (curto: ate ~1000 caracteres para caber nos botoes).
+ * records: os lancamentos ja montados (com categoria resolvida).
+ */
+export function invoiceSummary(invoice, records, locale = 'pt-BR') {
+  const es = String(locale || '').toLowerCase().startsWith('es');
+  const due = formatDate(invoice.vencimento);
+  const card = invoice.cartao;
+  const lines = [];
+  const count = invoice.charges.length;
+  const total = invoice.declaredTotal || round2(invoice.chargesTotal - invoice.creditsTotal);
+
+  lines.push(es
+    ? `Factura${card ? ` ${card}` : ''}, vence el ${due}: ${formatMoney(total)} (${count} ${count === 1 ? 'compra' : 'compras'}).`
+    : `Fatura${card ? ` ${card}` : ''}, vence em ${due}: ${formatMoney(total)} (${count} ${count === 1 ? 'compra' : 'compras'}).`);
+
+  // Categorias calculadas pelos itens (mesmo no modo total, para a analise).
+  const itemRecords = invoice.modo === 'total' ? null : records;
+  const byCategory = new Map();
+  invoice.charges.forEach((item, index) => {
+    const name = itemRecords ? itemRecords[index].category_name : item.categoria;
+    const label = categoryLabel(name, es);
+    byCategory.set(label, round2((byCategory.get(label) || 0) + item.valor));
+  });
+  const categories = [...byCategory.entries()].sort((a, b) => b[1] - a[1]);
+  const shown = categories.slice(0, SUMMARY_CATEGORIES).map(([name, value]) => `${name} ${formatMoney(value)}`);
+  if (categories.length > SUMMARY_CATEGORIES) {
+    const rest = round2(categories.slice(SUMMARY_CATEGORIES).reduce((sum, [, value]) => sum + value, 0));
+    shown.push(`${es ? 'otras' : 'outras'} ${formatMoney(rest)}`);
+  }
+  lines.push(`${es ? 'Por categoría' : 'Por categoria'}: ${shown.join(' · ')}.`);
+
+  const largest = [...invoice.charges].sort((a, b) => b.valor - a.valor).slice(0, SUMMARY_LARGEST)
+    .map((item) => `${item.descricao.slice(0, 28)} ${formatMoney(item.valor)}`);
+  lines.push(`${es ? 'Mayores' : 'Maiores'}: ${largest.join('; ')}.`);
+
+  const installments = invoice.charges.filter((item) => item.parcela);
+  if (installments.length) {
+    const sum = round2(installments.reduce((acc, item) => acc + item.valor, 0));
+    lines.push(es
+      ? `Cuotas: ${installments.length} ${installments.length === 1 ? 'compra a plazos suma' : 'compras a plazos suman'} ${formatMoney(sum)} en esta factura.`
+      : `Parcelas: ${installments.length} ${installments.length === 1 ? 'compra parcelada soma' : 'compras parceladas somam'} ${formatMoney(sum)} nesta fatura.`);
+  }
+  const fees = invoice.charges.filter((item) => item.tarifa);
+  if (fees.length) {
+    const sum = round2(fees.reduce((acc, item) => acc + item.valor, 0));
+    lines.push(es ? `Atención: intereses/comisiones ${formatMoney(sum)}.` : `Atenção: juros/tarifas ${formatMoney(sum)}.`);
+  }
+  if (invoice.credits.length) {
+    lines.push(es
+      ? `Créditos/devoluciones (no se apuntan): ${formatMoney(invoice.creditsTotal)}.`
+      : `Créditos/estornos (não lançados): ${formatMoney(invoice.creditsTotal)}.`);
+  }
+  const computed = round2(invoice.chargesTotal - invoice.creditsTotal);
+  if (invoice.declaredTotal && Math.abs(computed - invoice.declaredTotal) > Math.max(1, invoice.declaredTotal * 0.01)) {
+    lines.push(es
+      ? `Ojo: la suma leída (${formatMoney(computed)}) no cuadra con el total de la factura; revisa antes de confirmar.`
+      : `Obs.: a soma lida (${formatMoney(computed)}) não bate com o total da fatura; confira antes de confirmar.`);
+  }
+
+  if (invoice.modo === 'total') {
+    lines.push(es
+      ? `¿Apunto un solo gasto de ${formatMoney(records[0].amount)} con vencimiento ${due}? ¿Confirmas? (sí/no)`
+      : `Lanço um único gasto de ${formatMoney(records[0].amount)} com vencimento ${due}? Confirma? (sim/não)`);
+  } else {
+    lines.push(es
+      ? `¿Apunto las ${count} compras en la tarjeta con vencimiento ${due}? ¿Confirmas? (sí/no)`
+      : `Lanço as ${count} compras no cartão com vencimento ${due}? Confirma? (sim/não)`);
+  }
+  return lines.join('\n');
+}
+
+/** Frase final depois do "sim". */
+export function invoiceConfirmation(meta, locale = 'pt-BR') {
+  const es = String(locale || '').toLowerCase().startsWith('es');
+  const due = formatDate(meta.vencimento);
+  if (meta.modo === 'total') {
+    return es
+      ? `Apuntado: factura${meta.cartao ? ` ${meta.cartao}` : ''} de ${formatMoney(meta.valor)}, vence el ${due}.`
+      : `Anotado: fatura${meta.cartao ? ` ${meta.cartao}` : ''} de ${formatMoney(meta.valor)}, vence em ${due}.`;
+  }
+  return es
+    ? `Listo: ${meta.quantidade} compras de la factura${meta.cartao ? ` ${meta.cartao}` : ''} apuntadas (${formatMoney(meta.valor)}), vencimiento ${due}. Puedes verlas en la app.`
+    : `Pronto: ${meta.quantidade} compras da fatura${meta.cartao ? ` ${meta.cartao}` : ''} lançadas (${formatMoney(meta.valor)}), vencimento ${due}. Dá para ver tudo no app.`;
+}
+
+export function invoiceAlreadyImported(locale = 'pt-BR') {
+  const es = String(locale || '').toLowerCase().startsWith('es');
+  return new ApiError(409, 'INVOICE_ALREADY_IMPORTED', es
+    ? 'Esta factura ya fue apuntada antes; no la duplico.'
+    : 'Esta fatura já foi lançada antes; não vou duplicar.');
+}

@@ -135,7 +135,8 @@ async function main() {
   // Limite diario por usuario (0 desliga). Padrao em src/dailyLimits.js.
   const dailyLimits = {
     messages: readSetting('WHATSAPP_DAILY_MESSAGE_LIMIT'),
-    tool_calls: readSetting('WHATSAPP_DAILY_TOOL_LIMIT')
+    tool_calls: readSetting('WHATSAPP_DAILY_TOOL_LIMIT'),
+    documents: readSetting('WHATSAPP_DAILY_DOCUMENT_LIMIT')
   };
   const app = createApp({ store, resolver: createPhoneResolver(links, { store }), apiKey, accessMode, stripeWebhookSecret, checkout, accountDeletion, dataExport, betaInvites, betaMetrics, notificationTemplates, dailyLimits, channel: channel.canal });
   const port = Number(process.env.PORT || 3000);

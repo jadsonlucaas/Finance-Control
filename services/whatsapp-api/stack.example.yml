@@ -21,6 +21,7 @@ services:
       # Opcional: limite diario por usuario (padrao 100 mensagens / 400 ferramentas; 0 desliga).
       # WHATSAPP_DAILY_MESSAGE_LIMIT: "100"
       # WHATSAPP_DAILY_TOOL_LIMIT: "400"
+      # WHATSAPP_DAILY_DOCUMENT_LIMIT: "20"
       # Opcional: sem ele o webhook do Stripe responde 503.
       STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/financecontrol_stripe_webhook_secret_test_v1
       # Opcional: checkout/portal criados pelo servidor.

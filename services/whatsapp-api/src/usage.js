@@ -9,8 +9,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  *   tool_calls      ferramentas chamadas pelo agente (rotas /internal/whatsapp/*)
  *   writes          ferramentas que gravam (registrar, editar, orcamento/definir...)
  *   records_read    documentos lidos no Firestore para responder (fora do cache)
+ *   documents       comprovantes/faturas (imagem ou PDF) lidos com IA
  *   by_route.{rota} chamadas por ferramenta
- *   by_day.{DD}     { messages, tool_calls, records_read } por dia (UTC)
+ *   by_day.{DD}     { messages, tool_calls, records_read, documents } por dia (UTC)
  *
  * Fica dentro de users/{uid}: entra na exportacao de dados e sai na exclusao da conta.
  * Nada de valor, telefone ou texto de mensagem e gravado aqui.
@@ -18,7 +19,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 const usageContext = new AsyncLocalStorage();
 
 export function emptyUsage() {
-  return { messages: 0, tool_calls: 0, writes: 0, records_read: 0, routes: {} };
+  return { messages: 0, tool_calls: 0, writes: 0, records_read: 0, documents: 0, routes: {} };
 }
 
 /** Executa fn contando as leituras feitas pelo store nesta requisicao. */
@@ -70,10 +71,12 @@ export function usageIncrement(counter, now = new Date()) {
   add('tool_calls', counter.tool_calls);
   add('writes', counter.writes);
   add('records_read', counter.records_read);
+  add('documents', counter.documents);
   Object.entries(counter.routes || {}).forEach(([route, total]) => add(`by_route.${route.replace(/\//g, '_')}`, total));
   add(`by_day.${day}.messages`, counter.messages);
   add(`by_day.${day}.tool_calls`, counter.tool_calls);
   add(`by_day.${day}.records_read`, counter.records_read);
+  add(`by_day.${day}.documents`, counter.documents);
   return { month, fields, updatedAt: iso };
 }
 

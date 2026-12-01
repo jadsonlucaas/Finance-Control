@@ -32,6 +32,7 @@ Este limite controla o custo de IA por cliente. Fica em `services/whatsapp-api/s
 | --- | --- | --- |
 | `WHATSAPP_DAILY_MESSAGE_LIMIT` | 100 mensagens/dia | `mensagem/registrar` devolve `limite_atingido: true` e `mensagem`. O n8n responde sem chamar o agente. |
 | `WHATSAPP_DAILY_TOOL_LIMIT` | 400 ferramentas/dia | Rotas devolvem 429 `DAILY_LIMIT_REACHED` com a mensagem no idioma do usuário. |
+| `WHATSAPP_DAILY_DOCUMENT_LIMIT` | 20 documentos/dia | Comprovantes e faturas lidos com IA; acima disso o n8n responde a mensagem de limite sem chamar a IA. |
 
 O dia é o dia UTC, o mesmo do consumo em `users/{uid}/usage/{AAAA-MM}.by_day`.
 

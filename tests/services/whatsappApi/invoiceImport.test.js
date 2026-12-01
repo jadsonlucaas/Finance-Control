@@ -1,0 +1,135 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../../../services/whatsapp-api/src/app.js';
+import { createMemoryStore } from '../../../services/whatsapp-api/src/memoryStore.js';
+import { createPhoneResolver, parsePhoneLinks } from '../../../services/whatsapp-api/src/phoneLinks.js';
+import { DEFAULT_CATEGORIES } from '../../../services/whatsapp-api/src/references.js';
+import { normalizeInvoice } from '../../../services/whatsapp-api/src/invoiceImport.js';
+import { validateFinanceRecord } from '../../../src/domain/records/index.js';
+
+const API_KEY = 'test-key-123';
+const PHONE_ES = '+34 637 210 215';
+const PHONE_BR = '+55 92 99999 0000';
+const UID = 'user-a';
+
+function setup({ now = new Date('2026-12-01T12:00:00Z'), phone = PHONE_ES, dailyLimits } = {}) {
+  const shared = DEFAULT_CATEGORIES.map((item, index) => ({ id: `cat_${index}`, type: 'categoria', category_name: item.nome, macro_category: item.macro }));
+  const store = createMemoryStore({ [UID]: [] }, { shared });
+  const resolver = createPhoneResolver(parsePhoneLinks(JSON.stringify([{ telefone: phone, uid: UID, chatwootAccountId: '3' }])));
+  let counter = 0;
+  const app = createApp({ store, resolver, apiKey: API_KEY, now: () => now, dailyLimits, logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() }, newId: () => `id-${++counter}` });
+  const call = (route, body) => app.handle({ method: 'POST', path: `/internal/whatsapp/${route}`, headers: { 'x-api-key': API_KEY }, body: { telefone: phone, accountId: 3, ...body } });
+  const records = async () => (await store.listFinanceRecords(UID)).filter((record) => record.type === 'saida');
+  return { store, call, records };
+}
+
+const FATURA = {
+  cartao: 'Nubank',
+  vencimento: '2026-12-10',
+  total: 389.7,
+  itens: [
+    { descricao: 'IFOOD *RESTAURANTE', valor: 52.9, data: '2026-11-03' },
+    { descricao: 'UBER *TRIP', valor: 23.4, data: '2026-11-05' },
+    { descricao: 'Netflix', valor: 39.9, data: '2026-11-07' },
+    { descricao: 'Loja de Moveis', valor: 250, data: '2026-11-08', parcela: '3/10' },
+    { descricao: 'IOF compra internacional', valor: 3.5, data: '2026-11-09' },
+    { descricao: 'Estorno Uber', valor: -10 },
+    { descricao: 'Pagamento recebido', valor: -1200 },
+    { descricao: 'Pagamento de fatura', valor: 1200 }
+  ]
+};
+
+describe('whatsapp-api: fatura de cartao', () => {
+  it('separa compras, creditos e o pagamento da fatura anterior', () => {
+    const invoice = normalizeInvoice(FATURA);
+    expect(invoice.charges.map((item) => item.descricao)).toEqual(['IFOOD *RESTAURANTE', 'UBER *TRIP', 'Netflix', 'Loja de Moveis', 'IOF compra internacional']);
+    expect(invoice.credits).toEqual([{ descricao: 'Estorno Uber', valor: 10 }]);
+    expect(invoice.payments).toBe(2);
+    expect(invoice.chargesTotal).toBe(369.7);
+    expect(invoice.charges[3].parcela).toEqual({ current: 3, total: 10 });
+    expect(invoice.charges[4].tarifa).toBe(true);
+  });
+
+  it('mostra o resumo e so grava as compras depois do sim', async () => {
+    const { call, records } = setup();
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    expect(prepared.status).toBe(200);
+    expect(prepared.body.status).toBe('aguardando_confirmacao');
+    expect(prepared.body.itens).toBe(5);
+    const resumo = prepared.body.resposta_usuario;
+    expect(resumo).toContain('Factura Nubank, vence el 10/12/2026');
+    expect(resumo).toContain('5 compras');
+    expect(resumo).toContain('Cuotas: 1 compra a plazos suma');
+    expect(resumo).toContain('intereses/comisiones');
+    expect(resumo).toContain('Créditos/devoluciones');
+    expect(resumo).toMatch(/¿Confirmas\? \(sí\/no\)$/);
+    expect(resumo.length).toBeLessThanOrEqual(1000);
+    expect(await records()).toHaveLength(0);
+
+    const confirmed = await call('acoes/confirmar', {});
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.resposta_usuario).toContain('5 compras de la factura Nubank apuntadas');
+    const saved = await records();
+    expect(saved).toHaveLength(5);
+    saved.forEach((record) => {
+      expect(validateFinanceRecord(record).isValid).toBe(true);
+      expect(record).toMatchObject({ due_date: '2026-12-10', competence: '2026-12', status: 'Em aberto', payment_method: 'Cartão Nubank' });
+    });
+    const byDescription = Object.fromEntries(saved.map((record) => [record.description, record]));
+    expect(byDescription['Loja de Moveis (3/10)'].amount).toBe(250);
+    expect(byDescription['IFOOD *RESTAURANTE'].category_name).toBe('Alimentação');
+    expect(byDescription['UBER *TRIP'].category_name).toBe('Transporte');
+    expect(byDescription['UBER *TRIP'].occurred_date).toBe('2026-11-05');
+  });
+
+  it('a mesma fatura mandada de novo nao duplica', async () => {
+    const { call, records } = setup();
+    await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    await call('acoes/confirmar', {});
+    const again = await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    expect(again.status).toBe(409);
+    expect(again.body.erro.codigo).toBe('INVOICE_ALREADY_IMPORTED');
+    expect(await records()).toHaveLength(5);
+  });
+
+  it('modo total grava um unico lancamento, em portugues para +55', async () => {
+    const { call, records } = setup({ phone: PHONE_BR });
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: { ...FATURA, modo: 'total' } });
+    expect(prepared.body.resposta_usuario).toContain('Fatura Nubank, vence em 10/12/2026: R$ 389,70');
+    expect(prepared.body.resposta_usuario).toContain('Lanço um único gasto de R$ 389,70');
+    expect(prepared.body.resposta_usuario).toMatch(/Confirma\? \(sim\/não\)$/);
+    await call('acoes/confirmar', {});
+    const saved = await records();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ description: 'Fatura Nubank', amount: 389.7, due_date: '2026-12-10' });
+  });
+
+  it('cancelar descarta a importacao', async () => {
+    const { call, records } = setup();
+    await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    expect((await call('acoes/cancelar', {})).body.status).toBe('cancelado');
+    expect(await records()).toHaveLength(0);
+  });
+
+  it('valida vencimento e itens', async () => {
+    const { call } = setup();
+    expect((await call('acoes/preparar', { acao: 'importar_fatura', dados: { ...FATURA, vencimento: '10/12/2026' } })).body.erro.codigo).toBe('INVOICE_DUE_DATE_REQUIRED');
+    expect((await call('acoes/preparar', { acao: 'importar_fatura', dados: { ...FATURA, itens: [] } })).body.erro.codigo).toBe('INVOICE_ITEMS_REQUIRED');
+    expect((await call('acoes/preparar', { acao: 'importar_fatura', dados: { ...FATURA, itens: [{ descricao: 'Pagamento recebido', valor: -50 }] } })).body.erro.codigo).toBe('INVOICE_ITEMS_REQUIRED');
+    expect((await call('acoes/preparar', { acao: 'importar_fatura', dados: { ...FATURA, modo: 'tudo' } })).body.erro.codigo).toBe('INVALID_INVOICE_MODE');
+  });
+});
+
+describe('whatsapp-api: limite diario de documentos', () => {
+  it('autoriza ate o teto e depois devolve a mensagem pronta', async () => {
+    const { call, store } = setup({ dailyLimits: { documents: 2 } });
+    expect((await call('documento/autorizar', {})).body).toMatchObject({ permitido: true, restantes_hoje: 1 });
+    expect((await call('documento/autorizar', {})).body).toMatchObject({ permitido: true, restantes_hoje: 0 });
+    const blocked = await call('documento/autorizar', {});
+    expect(blocked.status).toBe(200);
+    expect(blocked.body.permitido).toBe(false);
+    expect(blocked.body.mensagem).toContain('límite de 2 documentos');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const usage = await store.getUsage(UID, '2026-12');
+    expect(usage.documents).toBe(2);
+  });
+});
