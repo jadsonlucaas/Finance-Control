@@ -950,6 +950,52 @@ textarea:focus-visible {
     font-family: Inter, sans-serif;
 }
 
+/* Periodo de varios meses: entradas e saidas lado a lado e a linha da sobra. */
+.period-bar {
+    transition: fill var(--motion-150) var(--ease-out);
+}
+
+.period-bar.is-income {
+    fill: rgb(134 239 192 / 0.55);
+}
+
+.period-bar.is-expense {
+    fill: rgb(255 168 184 / 0.55);
+}
+
+.period-bar.is-income.is-active {
+    fill: rgb(134 239 192 / 0.95);
+}
+
+.period-bar.is-expense.is-active {
+    fill: rgb(255 190 202 / 0.95);
+}
+
+.period-dot {
+    fill: var(--hero-dot-fill);
+    stroke: #ffffff;
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+}
+
+.period-dot.is-negative {
+    fill: #ffb4bf;
+}
+
+.trajectory-key.is-income {
+    background: rgb(134 239 192 / 0.8);
+}
+
+.trajectory-key.is-expense {
+    background: rgb(255 168 184 / 0.8);
+}
+
+.trajectory-tip [data-tip-daily].hidden,
+.trajectory-tip [data-tip-monthly].hidden,
+.trajectory-legend.hidden {
+    display: none;
+}
+
 @media (min-width: 768px) {
     .hero-card {
         grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
@@ -2145,7 +2191,8 @@ details[open] > summary .planner-chevron svg {
 
 @media (prefers-reduced-motion: reduce) {
     .trajectory-tip,
-    .trajectory-bar {
+    .trajectory-bar,
+    .period-bar {
         animation: none;
         transition: none;
     }

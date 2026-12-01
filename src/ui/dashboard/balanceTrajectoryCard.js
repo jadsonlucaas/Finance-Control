@@ -2,8 +2,9 @@
  * Cartao principal do Inicio: saldo ate hoje e a linha do saldo no mes, com a previsao
  * (tracejada) ate o ultimo dia contando as saidas em aberto pelo vencimento.
  *
- * Aparece so quando o filtro do Dashboard cobre um unico mes. O SVG leva apenas numeros
- * e textos fixos; valores em dinheiro entram por textContent.
+ * Com um unico mes no filtro mostra o saldo dia a dia. Com um periodo de varios meses
+ * mostra, no mesmo grafico, entradas e saidas de cada mes com a linha da sobra.
+ * O SVG leva apenas numeros e textos fixos; valores em dinheiro entram por textContent.
  */
 import { buildBalanceTrajectory } from '../../application/selectors/balanceTrajectory.js';
 
@@ -150,10 +151,10 @@ function ensureCard(documentRef) {
         <span class="hero-chip" data-trajectory-chip><span class="hero-chip-dot" aria-hidden="true"></span><span data-trajectory-chip-text></span></span>
       </div>
       <p class="trajectory-value hero-value" data-trajectory-value></p>
-      <p class="hero-sub"><span>Previsão para o fim do mês:</span> <strong data-trajectory-forecast></strong></p>
+      <p class="hero-sub"><span data-trajectory-sub-label>Previsão para o fim do mês:</span> <strong data-trajectory-forecast></strong></p>
       <div class="hero-panel">
         <div class="hero-panel-text">
-          <p class="hero-panel-label">A pagar no mês</p>
+          <p class="hero-panel-label" data-trajectory-open-label>A pagar no mês</p>
           <p class="hero-panel-value" data-trajectory-open></p>
           <p class="hero-panel-meta" data-trajectory-open-meta></p>
         </div>
@@ -164,11 +165,19 @@ function ensureCard(documentRef) {
       <div class="trajectory-plot hero-plot" data-trajectory-plot tabindex="0" role="group" aria-label="Saldo e gastos por dia. Use as setas para trocar o dia e Enter para ver os gastos."></div>
       <div class="trajectory-tip hidden" data-trajectory-tip role="status" aria-live="polite">
         <p class="trajectory-tip-day" data-tip-day></p>
-        <p class="trajectory-tip-row"><span class="trajectory-key is-line" aria-hidden="true"></span><span data-tip-balance-label>Saldo</span><strong data-tip-balance></strong></p>
-        <p class="trajectory-tip-row"><span class="trajectory-key is-bar" aria-hidden="true"></span><span>Gastos do dia</span><strong data-tip-spent></strong></p>
+        <div data-tip-daily>
+          <p class="trajectory-tip-row"><span class="trajectory-key is-line" aria-hidden="true"></span><span data-tip-balance-label>Saldo</span><strong data-tip-balance></strong></p>
+          <p class="trajectory-tip-row"><span class="trajectory-key is-bar" aria-hidden="true"></span><span>Gastos do dia</span><strong data-tip-spent></strong></p>
+        </div>
+        <div data-tip-monthly class="hidden">
+          <p class="trajectory-tip-row"><span class="trajectory-key is-income" aria-hidden="true"></span><span>Entradas</span><strong data-tip-income></strong></p>
+          <p class="trajectory-tip-row"><span class="trajectory-key is-expense" aria-hidden="true"></span><span>Saídas</span><strong data-tip-expense></strong></p>
+          <p class="trajectory-tip-row"><span class="trajectory-key is-line" aria-hidden="true"></span><span>Sobra</span><strong data-tip-surplus></strong></p>
+        </div>
         <p class="trajectory-tip-hint" data-tip-hint></p>
       </div>
-      <p class="trajectory-legend" aria-hidden="true"><span><span class="trajectory-key is-line"></span>Saldo</span><span><span class="trajectory-key is-bar"></span>Gastos do dia</span></p>
+      <p class="trajectory-legend" aria-hidden="true" data-legend-daily><span><span class="trajectory-key is-line"></span>Saldo</span><span><span class="trajectory-key is-bar"></span>Gastos do dia</span></p>
+      <p class="trajectory-legend hidden" aria-hidden="true" data-legend-monthly><span><span class="trajectory-key is-income"></span>Entradas</span><span><span class="trajectory-key is-expense"></span>Saídas</span><span><span class="trajectory-key is-line"></span>Sobra</span></p>
     </div>`;
   anchor.parentElement.insertBefore(card, anchor);
   card.querySelector('[data-trajectory-cta]').addEventListener('click', () => {
@@ -177,24 +186,32 @@ function ensureCard(documentRef) {
   return card;
 }
 
-export function renderBalanceTrajectoryCard({ entradas = [], saidas = [], daily = null, documentRef = globalThis.document, today = localToday() } = {}) {
+export function renderBalanceTrajectoryCard({ entradas = [], saidas = [], daily = null, monthly = null, documentRef = globalThis.document, today = localToday() } = {}) {
   if (!documentRef) return null;
   renderQuickAccess(documentRef);
   const start = documentRef.getElementById('f-comp-start')?.value || '';
   const end = documentRef.getElementById('f-comp-end')?.value || '';
   const month = start && (!end || end === start) ? start : '';
   const trajectory = month ? buildBalanceTrajectory({ month, today, entradas, saidas }) : null;
+  const period = !trajectory ? buildPeriodSummary(monthly, saidas) : null;
   const existing = documentRef.getElementById(CARD_ID);
-  if (!trajectory) {
+  if (!trajectory && !period) {
     existing?.classList.add('hidden');
     return null;
   }
   const card = ensureCard(documentRef);
   if (!card) return null;
   card.classList.remove('hidden');
+  setCardMode(card, trajectory ? 'daily' : 'monthly');
+  if (period) {
+    renderPeriod(card, period, documentRef);
+    return period;
+  }
   const isCurrentMonth = trajectory.todayDay > 0 && trajectory.todayDay < trajectory.lastDay;
   const headline = isCurrentMonth ? trajectory.current : trajectory.projectedEnd;
   card.querySelector('[data-trajectory-label]').textContent = isCurrentMonth ? 'Saldo até hoje' : 'Saldo do mês';
+  card.querySelector('[data-trajectory-sub-label]').textContent = 'Previsão para o fim do mês:';
+  card.querySelector('[data-trajectory-open-label]').textContent = 'A pagar no mês';
   paintMoney(card.querySelector('[data-trajectory-value]'), headline);
   const healthy = trajectory.projectedEnd >= 0;
   card.querySelector('[data-trajectory-chip]').classList.toggle('is-warning', !healthy);
@@ -218,8 +235,16 @@ export function renderBalanceTrajectoryCard({ entradas = [], saidas = [], daily 
   }
   card.querySelector('[data-trajectory-cta]').classList.toggle('hidden', !trajectory.openCount);
   const plot = card.querySelector('[data-trajectory-plot]');
+  plot.__period = null;
   plot.__trajectory = trajectory;
   plot.__daily = daily && daily.month === trajectory.month ? daily : null;
+  startPlot(plot);
+  return trajectory;
+}
+
+function startPlot(plot) {
+  plot.__activeDay = 0;
+  plot.parentElement?.querySelector('[data-trajectory-tip]')?.classList.add('hidden');
   bindPlotInteractions(plot);
   drawPlot(plot);
   // Redesenha na largura real (o SVG nao estica o texto) quando a tela muda de tamanho.
@@ -232,7 +257,212 @@ export function renderBalanceTrajectoryCard({ entradas = [], saidas = [], daily 
       drawPlot(plot);
     }).observe(plot);
   }
-  return trajectory;
+}
+
+const OPEN_STATUSES = new Set(['Em aberto', 'Pendente', 'Atrasado']);
+
+/**
+ * Resumo de um periodo de varios meses a partir da serie mensal do Dashboard
+ * (a mesma do antigo "Fluxo Financeiro Mensal"). Sem dois meses ou mais, devolve null.
+ */
+export function buildPeriodSummary(monthly, saidas = []) {
+  const months = Array.isArray(monthly?.months) ? monthly.months : [];
+  if (months.length < 2) return null;
+  const pick = (list, index) => {
+    const value = Number(list?.[index]);
+    return Number.isFinite(value) ? value : 0;
+  };
+  const items = months.map((month, index) => ({
+    month,
+    label: monthly.labels?.[index] || month,
+    income: pick(monthly.entradas, index),
+    expense: pick(monthly.saidas, index),
+    surplus: pick(monthly.balance, index)
+  }));
+  const round = (value) => Math.round(value * 100) / 100;
+  const total = round(items.reduce((sum, item) => sum + item.surplus, 0));
+  let openTotal = 0;
+  let openCount = 0;
+  for (const record of saidas) {
+    if (!OPEN_STATUSES.has(record?.status)) continue;
+    const value = Math.abs(Number(record?.amount) || 0);
+    if (!value) continue;
+    openTotal += value;
+    openCount += 1;
+  }
+  return {
+    items,
+    total,
+    average: round(total / items.length),
+    openTotal: round(openTotal),
+    openCount
+  };
+}
+
+function setCardMode(card, mode) {
+  const monthly = mode === 'monthly';
+  card.dataset.trajectoryMode = mode;
+  card.querySelector('[data-legend-daily]')?.classList.toggle('hidden', monthly);
+  card.querySelector('[data-legend-monthly]')?.classList.toggle('hidden', !monthly);
+  card.querySelector('[data-tip-daily]')?.classList.toggle('hidden', monthly);
+  card.querySelector('[data-tip-monthly]')?.classList.toggle('hidden', !monthly);
+  const plot = card.querySelector('[data-trajectory-plot]');
+  plot?.setAttribute('aria-label', monthly
+    ? translate('Entradas, saídas e sobra por mês. Use as setas para trocar o mês e Enter para ver o mês.')
+    : translate('Saldo e gastos por dia. Use as setas para trocar o dia e Enter para ver os gastos.'));
+}
+
+function renderPeriod(card, period, documentRef) {
+  card.querySelector('[data-trajectory-label]').textContent = 'Sobra no período';
+  paintMoney(card.querySelector('[data-trajectory-value]'), period.total);
+  const healthy = period.total >= 0;
+  card.querySelector('[data-trajectory-chip]').classList.toggle('is-warning', !healthy);
+  card.querySelector('[data-trajectory-chip-text]').textContent = healthy ? 'Período no azul' : 'Atenção ao saldo';
+  card.querySelector('[data-trajectory-sub-label]').textContent = 'Média por mês:';
+  card.querySelector('[data-trajectory-forecast]').textContent = money(period.average);
+  card.querySelector('[data-trajectory-forecast]').parentElement.classList.remove('hidden');
+  card.querySelector('[data-trajectory-open-label]').textContent = 'A pagar no período';
+  paintMoney(card.querySelector('[data-trajectory-open]'), period.openTotal);
+  const meta = card.querySelector('[data-trajectory-open-meta]');
+  meta.replaceChildren();
+  const label = documentRef.createElement('span');
+  if (period.openCount) {
+    const count = documentRef.createElement('span');
+    count.textContent = String(period.openCount);
+    label.textContent = period.openCount === 1 ? 'conta em aberto' : 'contas em aberto';
+    meta.append(count, ' ', label);
+  } else {
+    label.textContent = 'Nada em aberto no período';
+    meta.append(label);
+  }
+  card.querySelector('[data-trajectory-cta]').classList.toggle('hidden', !period.openCount);
+  const plot = card.querySelector('[data-trajectory-plot]');
+  plot.__trajectory = null;
+  plot.__daily = null;
+  plot.__period = period;
+  startPlot(plot);
+}
+
+/** Geometria do grafico por mes: barras de entradas e saidas lado a lado e a linha da sobra. */
+export function periodGeometry(period, WIDTH = DEFAULT_WIDTH, height = HEIGHT) {
+  const items = period.items;
+  const values = items.flatMap((item) => [item.income, item.expense, item.surplus]);
+  const min = Math.min(0, ...values);
+  const max = Math.max(0, ...values);
+  const span = max - min || 1;
+  const plotLeft = PAD_X;
+  const plotWidth = WIDTH - PAD_X * 2;
+  const slot = plotWidth / items.length;
+  const center = (index) => plotLeft + slot * (index + 0.5);
+  const y = (value) => PAD_TOP + (1 - (value - min) / span) * (height - PAD_TOP - PAD_BOTTOM);
+  const barWidth = Math.max(2, Math.min(18, slot * 0.3));
+  const gap = Math.min(2, barWidth * 0.2);
+  const zeroY = y(0);
+  const bar = (value, x) => {
+    const top = y(Math.max(value, 0));
+    const bottom = y(Math.min(value, 0));
+    return { x, y: top, width: barWidth, height: Math.max(bottom - top, value ? 1 : 0) };
+  };
+  const months = items.map((item, index) => {
+    const cx = center(index);
+    return {
+      index,
+      cx,
+      income: bar(item.income, cx - gap / 2 - barWidth),
+      expense: bar(item.expense, cx + gap / 2),
+      point: [cx, y(item.surplus)]
+    };
+  });
+  return { months, slot, zeroY, y };
+}
+
+function shortMonthLabel(label, showYear) {
+  const text = String(label || '');
+  const [name, year] = text.split('/');
+  if (!year) return text;
+  return showYear ? `${name}/${year.slice(-2)}` : name;
+}
+
+function periodMarkup(period, WIDTH = DEFAULT_WIDTH, height = HEIGHT) {
+  const geometry = periodGeometry(period, WIDTH, height);
+  const base = height - PAD_BOTTOM;
+  const years = new Set(period.items.map((item) => item.month.slice(0, 4)));
+  // Rotulos dos meses: pula alguns quando nao cabem.
+  const every = Math.max(1, Math.ceil(44 / Math.max(geometry.slot, 1)));
+  const path = geometry.months.map((month, index) => `${index ? 'L' : 'M'}${month.point[0].toFixed(1)} ${month.point[1].toFixed(1)}`).join(' ');
+  const rect = (bar, className, index) => bar.height
+    ? `<rect class="${className}" data-bar-month="${index}" x="${bar.x.toFixed(1)}" y="${bar.y.toFixed(1)}" width="${bar.width.toFixed(1)}" height="${bar.height.toFixed(1)}" rx="2"></rect>`
+    : '';
+  return `
+    <svg class="trajectory-chart" viewBox="0 0 ${WIDTH} ${height}" width="${WIDTH}" height="${height}" aria-hidden="true" focusable="false">
+      <line class="trajectory-zero" x1="${PAD_X}" x2="${WIDTH - PAD_X}" y1="${geometry.zeroY.toFixed(1)}" y2="${geometry.zeroY.toFixed(1)}"></line>
+      ${geometry.months.map((month) => rect(month.income, 'period-bar is-income', month.index) + rect(month.expense, 'period-bar is-expense', month.index)).join('')}
+      <path class="trajectory-line" d="${path}"></path>
+      ${geometry.months.map((month) => `<circle class="period-dot${period.items[month.index].surplus < 0 ? ' is-negative' : ''}" data-dot-month="${month.index}" cx="${month.point[0].toFixed(1)}" cy="${month.point[1].toFixed(1)}" r="3.5"></circle>`).join('')}
+      <line class="trajectory-guide" data-trajectory-guide x1="0" x2="0" y1="6" y2="${base}"></line>
+      <circle class="trajectory-hover-dot" data-trajectory-hover-dot cx="0" cy="0" r="4.5"></circle>
+      ${geometry.months.map((month) => (month.index % every === 0
+        ? `<text class="trajectory-text" data-month-label="${month.index}" x="${month.cx.toFixed(1)}" y="${height - 6}" text-anchor="middle">${escapeText(shortMonthLabel(period.items[month.index].label, years.size > 1))}</text>`
+        : '')).join('')}
+      <g class="trajectory-hits">${geometry.months.map((month) => `<rect class="trajectory-hit" data-trajectory-month="${month.index}" x="${(month.cx - geometry.slot / 2).toFixed(1)}" y="0" width="${geometry.slot.toFixed(1)}" height="${base}"></rect>`).join('')}</g>
+    </svg>`;
+}
+
+function escapeText(value) {
+  return String(value).replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
+}
+
+/** Marca o mes no grafico e mostra entradas, saidas e sobra dele. */
+export function setActiveMonth(plot, index, { keepTip = false } = {}) {
+  const period = plot.__period;
+  if (!period) return;
+  const wrap = plot.parentElement;
+  const tip = wrap?.querySelector('[data-trajectory-tip]');
+  const guide = plot.querySelector('[data-trajectory-guide]');
+  const dot = plot.querySelector('[data-trajectory-hover-dot]');
+  const item = period.items[index - 1];
+  plot.querySelectorAll('.period-bar.is-active').forEach((bar) => bar.classList.remove('is-active'));
+  if (!index || !item) {
+    plot.__activeDay = 0;
+    guide?.classList.remove('is-visible');
+    dot?.classList.remove('is-visible');
+    tip?.classList.add('hidden');
+    return;
+  }
+  plot.__activeDay = index;
+  const width = Math.max(Math.round(plot.clientWidth || DEFAULT_WIDTH), 200);
+  const geometry = periodGeometry(period, width, plotHeight());
+  const [cx, cy] = geometry.months[index - 1].point;
+  guide?.setAttribute('x1', cx.toFixed(1));
+  guide?.setAttribute('x2', cx.toFixed(1));
+  guide?.classList.add('is-visible');
+  dot?.setAttribute('cx', cx.toFixed(1));
+  dot?.setAttribute('cy', cy.toFixed(1));
+  dot?.classList.add('is-visible');
+  plot.querySelectorAll(`[data-bar-month="${index - 1}"]`).forEach((bar) => bar.classList.add('is-active'));
+  if (!tip) return;
+  tip.querySelector('[data-tip-day]').textContent = item.label;
+  tip.querySelector('[data-tip-income]').textContent = money(item.income);
+  tip.querySelector('[data-tip-expense]').textContent = money(item.expense);
+  tip.querySelector('[data-tip-surplus]').textContent = money(item.surplus);
+  tip.querySelector('[data-tip-surplus]').classList.toggle('is-negative', item.surplus < 0);
+  const canHover = Boolean(globalThis.matchMedia?.('(hover: hover)')?.matches);
+  tip.querySelector('[data-tip-hint]').textContent = typeof globalThis.openMonthlyDetailTab === 'function'
+    ? translate(canHover ? 'Clique para ver o mês' : 'Toque de novo para ver o mês')
+    : '';
+  tip.classList.remove('hidden');
+  const tipWidth = tip.offsetWidth || 180;
+  const right = cx + 14;
+  const left = right + tipWidth <= width ? right : Math.max(cx - 14 - tipWidth, 0);
+  tip.style.left = `${left.toFixed(0)}px`;
+  if (!keepTip) tip.dataset.day = String(index);
+}
+
+function openMonthDetail(plot, index) {
+  const item = plot.__period?.items?.[index - 1];
+  if (!item || typeof globalThis.openMonthlyDetailTab !== 'function') return false;
+  globalThis.openMonthlyDetailTab(item.month);
+  return true;
 }
 
 const QUICK_ID = 'dashboard-quick-access';
@@ -279,6 +509,12 @@ export function renderQuickAccess(documentRef = globalThis.document) {
 }
 
 function drawPlot(plot) {
+  if (plot.__period) {
+    const width = Math.max(Math.round(plot.clientWidth || DEFAULT_WIDTH), 200);
+    plot.innerHTML = periodMarkup(plot.__period, width, plotHeight());
+    if (plot.__activeDay) setActiveMonth(plot, plot.__activeDay, { keepTip: true });
+    return;
+  }
   const trajectory = plot.__trajectory;
   if (!trajectory) return;
   const width = Math.max(Math.round(plot.clientWidth || DEFAULT_WIDTH), 200);
@@ -363,37 +599,46 @@ function openDayDetail(plot, day) {
 function bindPlotInteractions(plot) {
   if (plot.__trajectoryBound) return;
   plot.__trajectoryBound = true;
-  const dayFromEvent = (event) => Number(event.target?.closest?.('[data-trajectory-day]')?.dataset.trajectoryDay) || 0;
+  // No modo por mes o "dia" e o numero do mes no periodo (1 = primeiro mes).
+  const dayFromEvent = (event) => {
+    const hit = event.target?.closest?.('[data-trajectory-day], [data-trajectory-month]');
+    if (!hit) return 0;
+    return hit.dataset.trajectoryMonth !== undefined ? Number(hit.dataset.trajectoryMonth) + 1 : Number(hit.dataset.trajectoryDay) || 0;
+  };
+  const activate = (index, options) => (plot.__period ? setActiveMonth(plot, index, options) : setActiveDay(plot, index, options));
+  const openDetail = (index) => (plot.__period ? openMonthDetail(plot, index) : openDayDetail(plot, index));
   plot.addEventListener('pointermove', (event) => {
     if (event.pointerType !== 'mouse') return;
     const day = dayFromEvent(event);
-    if (day && day !== plot.__activeDay) setActiveDay(plot, day);
+    if (day && day !== plot.__activeDay) activate(day);
   });
   plot.addEventListener('pointerleave', (event) => {
-    if (event.pointerType === 'mouse') setActiveDay(plot, 0);
+    if (event.pointerType === 'mouse') activate(0);
   });
   plot.addEventListener('click', (event) => {
     const day = dayFromEvent(event);
     if (!day) return;
-    // Mouse: o clique abre os gastos do dia. Toque: o 1o toque mostra os valores, o 2o abre.
+    // Mouse: o clique abre o detalhe. Toque: o 1o toque mostra os valores, o 2o abre.
     const mouse = event.pointerType === 'mouse' || (!event.pointerType && event.detail > 0 && plot.__activeDay === day);
-    if ((mouse || plot.__activeDay === day) && openDayDetail(plot, day)) return;
-    setActiveDay(plot, day);
+    if ((mouse || plot.__activeDay === day) && openDetail(day)) return;
+    activate(day);
   });
   plot.addEventListener('keydown', (event) => {
     const trajectory = plot.__trajectory;
-    if (!trajectory) return;
-    const current = plot.__activeDay || trajectory.todayDay || 1;
+    const period = plot.__period;
+    if (!trajectory && !period) return;
+    const last = period ? period.items.length : trajectory.lastDay;
+    const current = plot.__activeDay || (period ? last : trajectory.todayDay || 1);
     if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
       event.preventDefault();
-      const next = Math.min(Math.max(current + (event.key === 'ArrowRight' ? 1 : -1), 1), trajectory.lastDay);
-      setActiveDay(plot, plot.__activeDay ? next : current);
+      const next = Math.min(Math.max(current + (event.key === 'ArrowRight' ? 1 : -1), 1), last);
+      activate(plot.__activeDay ? next : current);
     } else if (event.key === 'Enter' && plot.__activeDay) {
       event.preventDefault();
-      openDayDetail(plot, plot.__activeDay);
+      openDetail(plot.__activeDay);
     } else if (event.key === 'Escape') {
-      setActiveDay(plot, 0);
+      activate(0);
     }
   });
-  plot.addEventListener('blur', () => setActiveDay(plot, 0));
+  plot.addEventListener('blur', () => activate(0));
 }
