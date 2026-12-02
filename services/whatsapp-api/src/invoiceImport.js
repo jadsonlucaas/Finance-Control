@@ -464,3 +464,53 @@ export function invoiceAlreadyImported(locale = 'pt-BR') {
     ? 'Esta factura ya fue apuntada antes; no la duplico.'
     : 'Esta fatura já foi lançada antes; não vou duplicar.');
 }
+
+/**
+ * Ultima importacao de fatura ainda ativa: lancamentos com id fatura_<chave>_<n> da chave
+ * criada por ultimo. Devolve null se nao houver nenhuma.
+ */
+export function lastInvoiceImport(records = []) {
+  const groups = new Map();
+  records.forEach((record) => {
+    const match = /^fatura_([0-9a-f]+)_(?:\d+|t)$/.exec(String(record?.id || ''));
+    if (!match || record.archived === true) return;
+    const group = groups.get(match[1]) || { key: match[1], records: [], created_at: '' };
+    group.records.push(record);
+    const created = String(record.created_at || record.processed_at || '');
+    if (created > group.created_at) group.created_at = created;
+    groups.set(match[1], group);
+  });
+  const latest = [...groups.values()].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  if (!latest) return null;
+  const first = latest.records[0];
+  return {
+    key: latest.key,
+    ids: latest.records.map((record) => record.id).sort(),
+    quantidade: latest.records.length,
+    valor: round2(latest.records.reduce((sum, record) => sum + Number(record.amount || 0), 0)),
+    cartao: sanitizeText(first.payment_method).slice(0, 40),
+    vencimento: String(first.due_date || ''),
+    created_at: latest.created_at
+  };
+}
+
+export function undoInvoiceSummary(meta, locale = 'pt-BR') {
+  const es = String(locale || '').toLowerCase().startsWith('es');
+  const due = isDate(meta.vencimento) ? formatDate(meta.vencimento) : '';
+  const card = meta.cartao ? ` (${meta.cartao}${due ? (es ? `, vence el ${due}` : `, vencimento ${due}`) : ''})` : (due ? ` (${due})` : '');
+  return es
+    ? `Deshago la última importación de factura${card}: ${meta.quantidade} ${meta.quantidade === 1 ? 'movimiento' : 'movimientos'}, ${formatMoney(meta.valor)}. Se archivan y dejan de contar en la app. ¿Confirmas? (sí/no)`
+    : `Desfaço a última importação de fatura${card}: ${meta.quantidade} ${meta.quantidade === 1 ? 'lançamento' : 'lançamentos'}, ${formatMoney(meta.valor)}. Eles serão arquivados e deixam de contar no app. Confirma? (sim/não)`;
+}
+
+export function undoInvoiceConfirmation(meta, locale = 'pt-BR') {
+  const es = String(locale || '').toLowerCase().startsWith('es');
+  return es
+    ? `Hecho: deshice la importación (${meta.quantidade} ${meta.quantidade === 1 ? 'movimiento archivado' : 'movimientos archivados'}, ${formatMoney(meta.valor)}). Si quieres, envía la factura otra vez.`
+    : `Feito: desfiz a importação (${meta.quantidade} ${meta.quantidade === 1 ? 'lançamento arquivado' : 'lançamentos arquivados'}, ${formatMoney(meta.valor)}). Se quiser, mande a fatura de novo.`;
+}
+
+export function nothingToUndo(locale = 'pt-BR') {
+  const es = String(locale || '').toLowerCase().startsWith('es');
+  return es ? 'No encontré ninguna factura importada para deshacer.' : 'Não encontrei nenhuma fatura importada para desfazer.';
+}
