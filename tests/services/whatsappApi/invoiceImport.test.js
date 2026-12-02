@@ -220,4 +220,58 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
     expect(body.categorias).toContain('Transporte');
     expect(body.categorias).not.toContain('Investimentos');
   });
+
+  it('Pix no credito: lanca so juros/IOF e explica a diferenca do total', async () => {
+    const { call, records } = setup();
+    const dados = {
+      cartao: 'Nubank', vencimento: '2026-12-04', total: 1385.13, fatura_anterior: 775.36,
+      itens: [
+        { descricao: 'Google Cloud Rcldwq', valor: 150, data: '2026-11-12', tipo: 'compra' },
+        { descricao: 'iFood - NuPay', valor: 108.56, data: '2026-11-01', tipo: 'compra' },
+        { descricao: 'Outras compras', valor: 813.91, data: '2026-11-20', tipo: 'compra' },
+        { descricao: 'Pagamento em 04 NOV', valor: -775.36, data: '2026-11-04', tipo: 'pagamento' },
+        { descricao: 'Pagamento em 11 NOV', valor: -150, data: '2026-11-11', tipo: 'pagamento' },
+        { descricao: 'Pagamento em 19 NOV', valor: -30, data: '2026-11-19', tipo: 'pagamento' },
+        { descricao: 'Pix no crédito', valor: 492.66, encargos: 46.98, data: '2026-11-09', tipo: 'financiamento' }
+      ]
+    };
+    const invoice = normalizeInvoice(dados);
+    expect(invoice.financings).toEqual([{ descricao: 'Pix no crédito', valor: 492.66, encargos: 46.98, principal: 445.68 }]);
+    const resumo = (await call('acoes/preparar', { acao: 'importar_fatura', dados })).body.resposta_usuario;
+    expect(resumo).toContain('apunto solo intereses/impuestos (R$ 46,98');
+    expect(resumo).toContain('Total comprobado');
+    expect(resumo).toContain('445,68');
+    expect(resumo).toContain('180,00');
+    expect(resumo).not.toContain('no cuadra');
+    await call('acoes/confirmar', {});
+    const saved = await records();
+    expect(saved).toHaveLength(4);
+    const fee = saved.find((record) => record.description === 'Pix no crédito (juros/IOF)');
+    expect(fee.amount).toBe(46.98);
+    expect(saved.some((record) => record.amount === 492.66 || record.amount === 445.68)).toBe(false);
+  });
+
+  it('sem o saldo anterior, tenta deixar de fora o pagamento da fatura anterior', async () => {
+    const { call } = setup();
+    const dados = {
+      cartao: 'Nubank', vencimento: '2026-12-04', total: 900,
+      itens: [
+        { descricao: 'Mercado', valor: 1000, data: '2026-11-12', tipo: 'compra' },
+        { descricao: 'Pagamento recebido', valor: -700, tipo: 'pagamento' },
+        { descricao: 'Pagamento parcial', valor: -100, tipo: 'pagamento' }
+      ]
+    };
+    const resumo = (await call('acoes/preparar', { acao: 'importar_fatura', dados })).body.resposta_usuario;
+    expect(resumo).toContain('Total comprobado');
+    expect(resumo).toContain('100,00 de pagos anticipados');
+  });
+
+  it('se a diferenca nao se explica, mostra quanto falta', async () => {
+    const { call } = setup();
+    const dados = { cartao: 'Nubank', vencimento: '2026-12-04', total: 500, itens: [{ descricao: 'Mercado', valor: 300, tipo: 'compra' }] };
+    const resumo = (await call('acoes/preparar', { acao: 'importar_fatura', dados })).body.resposta_usuario;
+    expect(resumo).toContain('no cuadra');
+    expect(resumo).toContain('diferencia');
+    expect(resumo).toContain('200,00');
+  });
 });

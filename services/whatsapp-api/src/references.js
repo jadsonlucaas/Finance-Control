@@ -214,7 +214,7 @@ const CATEGORY_KEYWORDS = Object.freeze([
     'estacionamento', 'parking', 'aparcamiento', 'peaje', 'pedagio', 'tren', 'renfe', 'passagem', 'billete', 'bolt',
     'posto', 'combustiveis', 'shell', 'ipiranga', 'petrobras', 'gasolinera', 'repsol', 'cepsa', 'autopista', '99app', 'sem parar']],
   ['Habitação', ['aluguel', 'alquiler', 'luz', 'agua', 'internet', 'condominio', 'gas', 'energia', 'comunidad', 'hipoteca', 'iptu', 'ibi']],
-  ['Assinaturas', ['netflix', 'spotify', 'assinatura', 'suscripcion', 'prime', 'youtube', 'icloud', 'disney', 'hbo', 'max', 'chatgpt']],
+  ['Assinaturas', ['netflix', 'spotify', 'assinatura', 'suscripcion', 'prime', 'youtube', 'icloud', 'disney', 'hbo', 'max', 'chatgpt', 'cloud', 'apple', 'melimais', 'dropbox', 'microsoft', 'adobe']],
   ['Lazer', ['cinema', 'cine', 'show', 'concierto', 'viagem', 'viaje', 'passeio', 'juego', 'jogo', 'teatro', 'museu', 'museo', 'fiesta', 'festa']],
   ['Vestuário', ['roupa', 'ropa', 'sapato', 'zapato', 'tenis', 'camisa', 'camiseta', 'zara', 'calca', 'pantalon', 'vestido']],
   ['Cuidados pessoais', ['farmacia', 'remedio', 'medicamento', 'salao', 'peluqueria', 'barbeiro', 'barberia', 'academia',
