@@ -15,9 +15,12 @@ import { autoExpenseCategory, canonicalPaymentMethod, normalizeKey } from './ref
  * dados = {
  *   cartao?: 'Nubank', vencimento: 'AAAA-MM-DD', total?: 2345.67, forma_pagamento?: 'Cartao Nubank',
  *   modo?: 'itens' | 'total',
- *   itens: [{ descricao, valor, data?: 'AAAA-MM-DD', parcela?: '3/10', categoria? }]
+ *   fatura_anterior?: 775.36,
+ *   itens: [{ descricao, valor, data?: 'AAAA-MM-DD', parcela?: '3/10', categoria?, tipo?, encargos? }]
  * }
  * valor negativo (ou credito/estorno) nao vira lancamento: aparece so no resumo.
+ * tipo "financiamento" (Pix no credito, saque, parcelamento da fatura): so os encargos (juros/IOF)
+ * viram lancamento; o valor principal e dinheiro movido e entra so na conferencia do total.
  */
 export const INVOICE_MODES = Object.freeze(['itens', 'total']);
 export const MAX_INVOICE_ITEMS = 300;
@@ -27,7 +30,7 @@ const SUMMARY_LARGEST = 3;
 
 // Pagamento da fatura anterior nao e compra: fica fora da importacao.
 const PAYMENT_LINE = /\b(pagamento|pagto|pgto|pago)\b.*\b(recebido|efetuado|fatura|factura|tarjeta|cartao|obrigado|deb|debito|c\/c|conta)\b|\bpago de (la )?(factura|tarjeta)\b|\bpagamento (de )?fatura\b/;
-const LINE_TYPES = new Set(['compra', 'parcela', 'tarifa', 'credito', 'pagamento']);
+const LINE_TYPES = new Set(['compra', 'parcela', 'tarifa', 'credito', 'pagamento', 'financiamento']);
 // "BRANDAO COLCHOES 01/21", "LOJA X PARC 03/10": a parcela sai da descricao (vai para o sufixo "(1/21)").
 const INSTALLMENT_IN_TEXT = /\s*\b(?:parc(?:ela)?\.?\s*)?(\d{1,3})\s*\/\s*(\d{1,3})\b\s*/i;
 const CREDIT_LINE = /\b(estorno|credito|reembolso|devolucao|devolucion|abono|cashback|desconto|descuento)\b/;
@@ -66,7 +69,8 @@ export function normalizeInvoice(dados = {}) {
 
   const charges = [];
   const credits = [];
-  let payments = 0;
+  const paymentLines = [];
+  const financings = [];
   dados.itens.forEach((item) => {
     if (!item || typeof item !== 'object') return;
     const descricao = sanitizeText(item.descricao);
@@ -76,14 +80,24 @@ export function normalizeInvoice(dados = {}) {
     // Tipo da linha dito pela IA vale mais que as palavras da descricao.
     const lineType = LINE_TYPES.has(String(item.tipo || '')) ? String(item.tipo) : '';
     if (lineType === 'pagamento' || (!lineType && PAYMENT_LINE.test(key))) {
-      payments += 1;
+      paymentLines.push({ descricao, valor: round2(Math.abs(amount)) });
+      return;
+    }
+    const lineDate = isDate(String(item.data || '')) && String(item.data) <= vencimento ? String(item.data) : vencimento;
+    if (lineType === 'financiamento' && amount > 0) {
+      const fees = parseAmount(item.encargos);
+      const encargos = Number.isFinite(fees) && fees > 0 && fees < amount ? round2(fees) : 0;
+      financings.push({ descricao, valor: round2(amount), encargos, principal: round2(amount - encargos) });
+      if (encargos) {
+        charges.push({ descricao: `${descricao} (juros/IOF)`.slice(0, MAX_TEXT), valor: encargos, data: lineDate, parcela: null, categoria: sanitizeText(item.categoria), tarifa: true });
+      }
       return;
     }
     if (lineType === 'credito' || amount < 0 || item.credito === true || (!lineType && CREDIT_LINE.test(key) && !FEE_LINE.test(key))) {
       credits.push({ descricao, valor: round2(Math.abs(amount)) });
       return;
     }
-    const data = isDate(String(item.data || '')) && String(item.data) <= vencimento ? String(item.data) : vencimento;
+    const data = lineDate;
     const inText = INSTALLMENT_IN_TEXT.exec(descricao);
     const parcela = parseInstallment(item.parcela) || (inText ? parseInstallment(`${inText[1]}/${inText[2]}`) : null);
     const cleanDescription = parcela && inText ? (descricao.replace(INSTALLMENT_IN_TEXT, ' ').trim() || descricao) : descricao;
@@ -99,6 +113,7 @@ export function normalizeInvoice(dados = {}) {
   if (!charges.length) throw badRequest('INVOICE_ITEMS_REQUIRED', 'Nenhuma compra valida encontrada na fatura.');
 
   const declaredTotal = parseAmount(dados.total);
+  const previous = parseAmount(dados.fatura_anterior);
   return {
     moeda: sanitizeText(dados.moeda).toUpperCase().slice(0, 3),
     cartao: sanitizeText(dados.cartao).slice(0, 40),
@@ -107,7 +122,10 @@ export function normalizeInvoice(dados = {}) {
     modo,
     charges,
     credits,
-    payments,
+    payments: paymentLines.length,
+    paymentLines,
+    financings,
+    previousInvoice: Number.isFinite(previous) && previous > 0 ? round2(previous) : null,
     declaredTotal: Number.isFinite(declaredTotal) && declaredTotal > 0 ? round2(declaredTotal) : null,
     chargesTotal: round2(charges.reduce((sum, item) => sum + item.valor, 0)),
     creditsTotal: round2(credits.reduce((sum, item) => sum + item.valor, 0))
@@ -265,6 +283,45 @@ function categoryLabel(name, es) {
   return es ? ES_CATEGORIES[name] || name : name;
 }
 
+function closeMoney(a, b, total) {
+  return Math.abs(a - b) <= Math.max(1, (total || 0) * 0.01);
+}
+
+/**
+ * Explica a diferenca entre o total da fatura e a soma dos gastos: principal de financiamentos
+ * (Pix no credito, saque) soma; pagamentos antecipados dentro do periodo abatem. O pagamento da
+ * fatura anterior se anula com o saldo anterior e fica de fora.
+ */
+export function reconcileInvoice(invoice) {
+  const computed = round2(invoice.chargesTotal - invoice.creditsTotal);
+  const declared = invoice.declaredTotal;
+  const financed = round2((invoice.financings || []).reduce((sum, item) => sum + item.principal, 0));
+  const payments = (invoice.paymentLines || []).map((item) => item.valor);
+  const sum = (list) => round2(list.reduce((acc, value) => acc + value, 0));
+  let advance = [];
+  if (payments.length) {
+    const prevIndex = invoice.previousInvoice ? payments.findIndex((value) => Math.abs(value - invoice.previousInvoice) <= 0.01) : -1;
+    if (prevIndex >= 0) {
+      advance = payments.filter((_, index) => index !== prevIndex);
+    } else {
+      // Sem o saldo anterior: tenta sem nenhum pagamento, sem o maior (o da fatura anterior) e com todos.
+      const sorted = [...payments].sort((a, b) => b - a);
+      const candidates = [[], sorted.slice(1), sorted];
+      advance = candidates.find((list) => declared && closeMoney(declared, computed + financed - sum(list), declared)) || [];
+    }
+  }
+  const advanceTotal = sum(advance);
+  const expected = round2(computed + financed - advanceTotal);
+  return {
+    computed,
+    financed,
+    advanceTotal,
+    expected,
+    matches: !declared || closeMoney(declared, computed, declared),
+    explained: Boolean(declared) && closeMoney(declared, expected, declared)
+  };
+}
+
 /**
  * Resumo da fatura para o usuario confirmar (curto: ate ~1000 caracteres para caber nos botoes).
  * records: os lancamentos ja montados (com categoria resolvida).
@@ -317,11 +374,31 @@ export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = n
       ? `Créditos/devoluciones (no se apuntan): ${formatMoney(invoice.creditsTotal)}.`
       : `Créditos/estornos (não lançados): ${formatMoney(invoice.creditsTotal)}.`);
   }
-  const computed = round2(invoice.chargesTotal - invoice.creditsTotal);
-  if (invoice.declaredTotal && Math.abs(computed - invoice.declaredTotal) > Math.max(1, invoice.declaredTotal * 0.01)) {
-    lines.push(es
-      ? `Ojo: la suma leída (${formatMoney(computed)}) no cuadra con el total de la factura; revisa antes de confirmar.`
-      : `Obs.: a soma lida (${formatMoney(computed)}) não bate com o total da fatura; confira antes de confirmar.`);
+  (invoice.financings || []).forEach((item) => {
+    const name = item.descricao.slice(0, 30);
+    lines.push(item.encargos
+      ? (es
+        ? `${name} ${formatMoney(item.valor)}: apunto solo intereses/impuestos (${formatMoney(item.encargos)}); los ${formatMoney(item.principal)} son dinero movido, no un gasto.`
+        : `${name} ${formatMoney(item.valor)}: lanço só juros/IOF (${formatMoney(item.encargos)}); os ${formatMoney(item.principal)} são dinheiro movido, não gasto.`)
+      : (es
+        ? `${name} ${formatMoney(item.valor)}: no lo apunto como gasto (dinero movido).`
+        : `${name} ${formatMoney(item.valor)}: não lanço como gasto (dinheiro movido).`));
+  });
+  const check = reconcileInvoice(invoice);
+  if (!check.matches) {
+    if (check.explained) {
+      const parts = [];
+      if (check.financed) parts.push(es ? `+ ${formatMoney(check.financed)} de dinero movido` : `+ ${formatMoney(check.financed)} de dinheiro movido`);
+      if (check.advanceTotal) parts.push(es ? `− ${formatMoney(check.advanceTotal)} de pagos anticipados` : `− ${formatMoney(check.advanceTotal)} de pagamentos antecipados`);
+      lines.push(es
+        ? `Total comprobado: gastos ${formatMoney(check.computed)} ${parts.join(' ')} = ${formatMoney(invoice.declaredTotal)}.`
+        : `Total conferido: gastos ${formatMoney(check.computed)} ${parts.join(' ')} = ${formatMoney(invoice.declaredTotal)}.`);
+    } else {
+      const diff = formatMoney(Math.abs(round2(invoice.declaredTotal - check.expected)));
+      lines.push(es
+        ? `Ojo: la suma leída (${formatMoney(check.computed)}) no cuadra con el total de la factura (diferencia ${diff}); puede faltar alguna línea, revisa antes de confirmar.`
+        : `Obs.: a soma lida (${formatMoney(check.computed)}) não bate com o total da fatura (diferença ${diff}); pode ter faltado alguma linha, confira antes de confirmar.`);
+    }
   }
 
   if (invoice.moeda && currency && invoice.moeda !== String(currency).toUpperCase()) {
