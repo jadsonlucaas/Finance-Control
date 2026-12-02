@@ -274,4 +274,30 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
     expect(resumo).toContain('diferencia');
     expect(resumo).toContain('200,00');
   });
+
+  it('reenviar a fatura lida com uma linha a mais nao duplica o que ja foi importado', async () => {
+    const { call, records } = setup();
+    const base = {
+      cartao: 'Nubank', vencimento: '2026-12-04', total: 300,
+      itens: [
+        { descricao: 'Mercado', valor: 100, data: '2026-11-10', tipo: 'compra' },
+        { descricao: 'Uber', valor: 50, data: '2026-11-12', tipo: 'compra' },
+        { descricao: 'Loja X', valor: 150, data: '2026-12-04', tipo: 'compra' }
+      ]
+    };
+    await call('acoes/preparar', { acao: 'importar_fatura', dados: base });
+    await call('acoes/confirmar', {});
+    expect(await records()).toHaveLength(3);
+
+    const again = { ...base, total: 310, itens: [...base.itens, { descricao: 'Pix no crédito', valor: 60, encargos: 10, data: '2026-11-09', tipo: 'financiamento' }] };
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: again });
+    expect(prepared.body.itens).toBe(1);
+    expect(prepared.body.ja_lancadas).toBe(3);
+    await call('acoes/confirmar', {});
+    const saved = await records();
+    expect(saved).toHaveLength(4);
+    expect(saved.filter((record) => record.amount === 10)).toHaveLength(1);
+    const named = normalizeInvoice({ vencimento: '2026-12-04', itens: [{ descricao: 'JADSON LUCAS DA SILVA', valor: 492.66, encargos: 46.98, tipo: 'financiamento' }] });
+    expect(named.charges[0].descricao).toBe('Pix/saque no crédito (juros/IOF)');
+  });
 });

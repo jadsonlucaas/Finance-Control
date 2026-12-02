@@ -34,6 +34,7 @@ const LINE_TYPES = new Set(['compra', 'parcela', 'tarifa', 'credito', 'pagamento
 // "BRANDAO COLCHOES 01/21", "LOJA X PARC 03/10": a parcela sai da descricao (vai para o sufixo "(1/21)").
 const INSTALLMENT_IN_TEXT = /\s*\b(?:parc(?:ela)?\.?\s*)?(\d{1,3})\s*\/\s*(\d{1,3})\b\s*/i;
 const CREDIT_LINE = /\b(estorno|credito|reembolso|devolucao|devolucion|abono|cashback|desconto|descuento)\b/;
+const FINANCING_NAME = /\b(pix|saque|retirada|parcelamento|parcelado|emprestimo|prestamo|financiamento|financiacion|credito)\b/;
 const FEE_LINE = /\b(anuidade|anualidad|cuota anual|juros|interes(es)?|iof|multa|encargo|encargos|tarifa|comision|seguro|mora)\b/;
 
 function sanitizeText(value) {
@@ -87,9 +88,11 @@ export function normalizeInvoice(dados = {}) {
     if (lineType === 'financiamento' && amount > 0) {
       const fees = parseAmount(item.encargos);
       const encargos = Number.isFinite(fees) && fees > 0 && fees < amount ? round2(fees) : 0;
-      financings.push({ descricao, valor: round2(amount), encargos, principal: round2(amount - encargos) });
+      // A IA as vezes usa o nome de quem recebeu o Pix como descricao: troca por um nome do que e.
+      const name = FINANCING_NAME.test(key) ? descricao : 'Pix/saque no crédito';
+      financings.push({ descricao: name, valor: round2(amount), encargos, principal: round2(amount - encargos) });
       if (encargos) {
-        charges.push({ descricao: `${descricao} (juros/IOF)`.slice(0, MAX_TEXT), valor: encargos, data: lineDate, parcela: null, categoria: sanitizeText(item.categoria), tarifa: true });
+        charges.push({ descricao: `${name} (juros/IOF)`.slice(0, MAX_TEXT), valor: encargos, data: lineDate, parcela: null, categoria: sanitizeText(item.categoria), tarifa: true });
       }
       return;
     }
@@ -248,8 +251,10 @@ function looksInstallment(record) {
  */
 export function matchExistingRecords(invoice, existing = []) {
   const competence = invoice.vencimento.slice(0, 7);
+  // Lancamentos de uma importacao anterior da mesma fatura (lida um pouco diferente) tambem contam:
+  // sem isso, reenviar a fatura duplicaria tudo.
   const pool = existing.filter((record) => record && record.type === 'saida' && record.archived !== true
-    && !String(record.id || '').startsWith('fatura_') && Number.isFinite(Number(record.amount)));
+    && Number.isFinite(Number(record.amount)));
   const used = new Set();
   const matched = new Map();
   const cents = (value) => Math.round(Number(value) * 100);
@@ -272,7 +277,7 @@ export function matchExistingRecords(invoice, existing = []) {
   }
   // A fatura inteira ja lancada como um valor so ("Fatura Nubank")?
   const total = invoice.declaredTotal || round2(invoice.chargesTotal - invoice.creditsTotal);
-  const totalRecord = pool.find((record) => !used.has(record.id)
+  const totalRecord = pool.find((record) => !used.has(record.id) && !String(record.id || '').startsWith('fatura_')
     && Math.abs(Number(record.amount) - total) <= Math.max(1, total * 0.01)
     && (String(record.due_date || '').slice(0, 7) === competence || record.competence === competence)) || null;
   return { matched, totalRecord };
