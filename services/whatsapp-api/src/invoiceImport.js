@@ -92,7 +92,7 @@ export function normalizeInvoice(dados = {}) {
       const name = FINANCING_NAME.test(key) ? descricao : 'Pix/saque no crédito';
       financings.push({ descricao: name, valor: round2(amount), encargos, principal: round2(amount - encargos) });
       if (encargos) {
-        charges.push({ descricao: `${name} (juros/IOF)`.slice(0, MAX_TEXT), valor: encargos, data: lineDate, parcela: null, categoria: sanitizeText(item.categoria), tarifa: true });
+        charges.push({ descricao: `${name} (juros/IOF)`.slice(0, MAX_TEXT), valor: encargos, data: lineDate, parcela: null, categoria: sanitizeText(item.categoria), tarifa: true, financiamento: true });
       }
       return;
     }
@@ -333,129 +333,130 @@ export function reconcileInvoice(invoice) {
  */
 export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = new Map(), totalRecord = null, currency = '' } = {}) {
   const es = String(locale || '').toLowerCase().startsWith('es');
+  const t = (pt, esText) => (es ? esText : pt);
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const due = formatDate(invoice.vencimento);
   const card = invoice.cartao;
-  const lines = [];
-  const count = invoice.charges.length;
   const total = invoice.declaredTotal || round2(invoice.chargesTotal - invoice.creditsTotal);
+  const purchases = invoice.charges.filter((item) => !item.tarifa);
+  const blocks = [];
 
-  lines.push(es
-    ? `Factura${card ? ` ${card}` : ''}, vence el ${due}: ${formatMoney(total)} (${count} ${count === 1 ? 'compra' : 'compras'}).`
-    : `Fatura${card ? ` ${card}` : ''}, vence em ${due}: ${formatMoney(total)} (${count} ${count === 1 ? 'compra' : 'compras'}).`);
+  // Cabecalho: cartao, vencimento, total e quantidade de compras (sem contar juros/tarifas).
+  blocks.push([
+    `🧾 *${t('Fatura', 'Factura')}${card ? ` ${card}` : ''}* · ${t('vence em', 'vence el')} ${due}`,
+    `Total: *${formatMoney(total)}* · ${plural(purchases.length, 'compra', 'compras')}`
+  ]);
 
   // Categorias calculadas pelos itens (mesmo no modo total, para a analise).
   const byCategory = new Map();
   invoice.charges.forEach((item) => {
-    const name = item.category_name || item.categoria;
-    const label = categoryLabel(name, es);
+    const label = categoryLabel(item.category_name || item.categoria, es);
     byCategory.set(label, round2((byCategory.get(label) || 0) + item.valor));
   });
   const categories = [...byCategory.entries()].sort((a, b) => b[1] - a[1]);
-  const shown = categories.slice(0, SUMMARY_CATEGORIES).map(([name, value]) => `${name} ${formatMoney(value)}`);
+  const categoryLines = categories.slice(0, SUMMARY_CATEGORIES).map(([name, value]) => `• ${name}: ${formatMoney(value)}`);
   if (categories.length > SUMMARY_CATEGORIES) {
     const rest = round2(categories.slice(SUMMARY_CATEGORIES).reduce((sum, [, value]) => sum + value, 0));
-    shown.push(`${es ? 'otras' : 'outras'} ${formatMoney(rest)}`);
+    categoryLines.push(`• ${t('Outras', 'Otras')}: ${formatMoney(rest)}`);
   }
-  lines.push(`${es ? 'Por categoría' : 'Por categoria'}: ${shown.join(' · ')}.`);
+  blocks.push([`*${t('Por categoria', 'Por categoría')}*`, ...categoryLines]);
 
-  const largest = [...invoice.charges].sort((a, b) => b.valor - a.valor).slice(0, SUMMARY_LARGEST)
-    .map((item) => `${item.descricao.slice(0, 28)} ${formatMoney(item.valor)}`);
-  lines.push(`${es ? 'Mayores' : 'Maiores'}: ${largest.join('; ')}.`);
+  const largest = [...purchases].sort((a, b) => b.valor - a.valor).slice(0, SUMMARY_LARGEST).map((item) => {
+    const part = item.parcela ? ` (${t('parcela', 'cuota')} ${item.parcela.current}/${item.parcela.total})` : '';
+    return `• ${item.descricao.slice(0, 24)}: ${formatMoney(item.valor)}${part}`;
+  });
+  if (largest.length) blocks.push([`*${t('Maiores', 'Mayores')}*`, ...largest]);
 
-  const installments = invoice.charges.filter((item) => item.parcela);
+  // Outros lancamentos: parcelas, juros/tarifas, Pix no credito, creditos.
+  const extra = [];
+  const installments = purchases.filter((item) => item.parcela);
   if (installments.length) {
     const sum = round2(installments.reduce((acc, item) => acc + item.valor, 0));
-    lines.push(es
-      ? `Cuotas: ${installments.length} ${installments.length === 1 ? 'compra a plazos suma' : 'compras a plazos suman'} ${formatMoney(sum)} en esta factura.`
-      : `Parcelas: ${installments.length} ${installments.length === 1 ? 'compra parcelada soma' : 'compras parceladas somam'} ${formatMoney(sum)} nesta fatura.`);
+    extra.push(`• ${t('Parcelas', 'Cuotas')}: ${plural(installments.length, t('compra parcelada', 'compra a plazos'), t('compras parceladas', 'compras a plazos'))}, ${formatMoney(sum)}`);
   }
-  const fees = invoice.charges.filter((item) => item.tarifa);
+  const fees = invoice.charges.filter((item) => item.tarifa && !item.financiamento);
   if (fees.length) {
     const sum = round2(fees.reduce((acc, item) => acc + item.valor, 0));
-    lines.push(es ? `Atención: intereses/comisiones ${formatMoney(sum)}.` : `Atenção: juros/tarifas ${formatMoney(sum)}.`);
-  }
-  if (invoice.credits.length) {
-    lines.push(es
-      ? `Créditos/devoluciones (no se apuntan): ${formatMoney(invoice.creditsTotal)}.`
-      : `Créditos/estornos (não lançados): ${formatMoney(invoice.creditsTotal)}.`);
+    extra.push(`• ${t('Juros/tarifas', 'Intereses/comisiones')}: ${formatMoney(sum)}`);
   }
   (invoice.financings || []).forEach((item) => {
     const name = item.descricao.slice(0, 30);
-    lines.push(item.encargos
-      ? (es
-        ? `${name} ${formatMoney(item.valor)}: apunto solo intereses/impuestos (${formatMoney(item.encargos)}); los ${formatMoney(item.principal)} son dinero movido, no un gasto.`
-        : `${name} ${formatMoney(item.valor)}: lanço só juros/IOF (${formatMoney(item.encargos)}); os ${formatMoney(item.principal)} são dinheiro movido, não gasto.`)
-      : (es
-        ? `${name} ${formatMoney(item.valor)}: no lo apunto como gasto (dinero movido).`
-        : `${name} ${formatMoney(item.valor)}: não lanço como gasto (dinheiro movido).`));
+    extra.push(item.encargos
+      ? t(`• ${name} ${formatMoney(item.valor)}: lanço só juros/IOF (${formatMoney(item.encargos)}); ${formatMoney(item.principal)} é dinheiro movido, não gasto`,
+        `• ${name} ${formatMoney(item.valor)}: apunto solo intereses/impuestos (${formatMoney(item.encargos)}); ${formatMoney(item.principal)} es dinero movido, no un gasto`)
+      : t(`• ${name} ${formatMoney(item.valor)}: não lanço (dinheiro movido)`, `• ${name} ${formatMoney(item.valor)}: no lo apunto (dinero movido)`));
   });
+  if (invoice.credits.length) {
+    extra.push(`• ${t('Créditos/estornos (não lançados)', 'Créditos/devoluciones (no se apuntan)')}: ${formatMoney(invoice.creditsTotal)}`);
+  }
+  if (extra.length) blocks.push([`*${t('Outros lançamentos', 'Otros cargos')}*`, ...extra]);
+
+  // Conferencia do total e avisos.
+  const notes = [];
   const check = reconcileInvoice(invoice);
   if (!check.matches) {
     if (check.explained) {
-      const parts = [];
-      if (check.financed) parts.push(es ? `+ ${formatMoney(check.financed)} de dinero movido` : `+ ${formatMoney(check.financed)} de dinheiro movido`);
-      if (check.advanceTotal) parts.push(es ? `− ${formatMoney(check.advanceTotal)} de pagos anticipados` : `− ${formatMoney(check.advanceTotal)} de pagamentos antecipados`);
-      lines.push(es
-        ? `Total comprobado: gastos ${formatMoney(check.computed)} ${parts.join(' ')} = ${formatMoney(invoice.declaredTotal)}.`
-        : `Total conferido: gastos ${formatMoney(check.computed)} ${parts.join(' ')} = ${formatMoney(invoice.declaredTotal)}.`);
+      const parts = [`${t('gastos', 'gastos')} ${formatMoney(check.computed)}`];
+      if (check.financed) parts.push(`+ ${formatMoney(check.financed)} ${t('movido', 'movido')}`);
+      if (check.advanceTotal) parts.push(`− ${formatMoney(check.advanceTotal)} ${t('pagos antes', 'pagado antes')}`);
+      notes.push(`✅ ${t('Total conferido', 'Total comprobado')}: ${parts.join(' ')} = ${formatMoney(invoice.declaredTotal)}`);
     } else {
       const diff = formatMoney(Math.abs(round2(invoice.declaredTotal - check.expected)));
-      lines.push(es
-        ? `Ojo: la suma leída (${formatMoney(check.computed)}) no cuadra con el total de la factura (diferencia ${diff}); puede faltar alguna línea, revisa antes de confirmar.`
-        : `Obs.: a soma lida (${formatMoney(check.computed)}) não bate com o total da fatura (diferença ${diff}); pode ter faltado alguma linha, confira antes de confirmar.`);
+      notes.push(t(`⚠️ A soma lida (${formatMoney(check.computed)}) não bate com o total (diferença ${diff}). Pode ter faltado alguma linha; confira antes de confirmar.`,
+        `⚠️ La suma leída (${formatMoney(check.computed)}) no cuadra con el total (diferencia ${diff}). Puede faltar alguna línea; revisa antes de confirmar.`));
     }
   }
-
   if (invoice.moeda && currency && invoice.moeda !== String(currency).toUpperCase()) {
-    lines.push(es
-      ? `Ojo: la factura está en ${invoice.moeda} y tu cuenta en ${String(currency).toUpperCase()}; los importes se apuntan tal cual, sin convertir.`
-      : `Atenção: a fatura está em ${invoice.moeda} e sua conta em ${String(currency).toUpperCase()}; os valores entram como estão, sem conversão.`);
+    const acct = String(currency).toUpperCase();
+    notes.push(t(`⚠️ Fatura em ${invoice.moeda} e conta em ${acct}: os valores entram sem conversão.`,
+      `⚠️ Factura en ${invoice.moeda} y cuenta en ${acct}: los importes se apuntan sin convertir.`));
   }
   if (invoice.modo !== 'total' && matched.size) {
     const skipped = [...matched.keys()].map((index) => invoice.charges[index]);
     const sum = round2(skipped.reduce((acc, item) => acc + item.valor, 0));
-    const names = skipped.slice(0, 3).map((item) => `${item.descricao.slice(0, 24)} ${formatMoney(item.valor)}`).join('; ');
-    lines.push(es
-      ? `Ya apuntadas en la app (no se duplican): ${skipped.length} ${skipped.length === 1 ? 'compra' : 'compras'}, ${formatMoney(sum)}${names ? ` (${names}${skipped.length > 3 ? '…' : ''})` : ''}.`
-      : `Já lançadas no app (não vou duplicar): ${skipped.length} ${skipped.length === 1 ? 'compra' : 'compras'}, ${formatMoney(sum)}${names ? ` (${names}${skipped.length > 3 ? '…' : ''})` : ''}.`);
+    notes.push(t(`🔁 Já lançadas no app (não vou duplicar): ${plural(skipped.length, 'compra', 'compras')}, ${formatMoney(sum)}`,
+      `🔁 Ya apuntadas en la app (no se duplican): ${plural(skipped.length, 'compra', 'compras')}, ${formatMoney(sum)}`));
   }
   if (totalRecord) {
     const what = String(totalRecord.description || '').slice(0, 30);
-    lines.push(es
-      ? `Ojo: ya existe "${what}" de ${formatMoney(Number(totalRecord.amount))}, parecido al total de esta factura; si apuntas las compras, contará dos veces.`
-      : `Atenção: já existe "${what}" de ${formatMoney(Number(totalRecord.amount))}, parecido com o total desta fatura; se lançar as compras, vai contar duas vezes.`);
+    notes.push(t(`⚠️ Já existe "${what}" de ${formatMoney(Number(totalRecord.amount))}, parecido com o total desta fatura; se lançar as compras, vai contar duas vezes.`,
+      `⚠️ Ya existe "${what}" de ${formatMoney(Number(totalRecord.amount))}, parecido al total de esta factura; si apuntas las compras, contará dos veces.`));
   }
+  if (notes.length) blocks.push(notes);
 
+  // Pergunta final (o n8n transforma "(sim/não)" em botoes).
   if (!records.length) {
-    lines.push(es ? 'Todas las compras ya estaban apuntadas: no hay nada nuevo que apuntar.' : 'Todas as compras já estavam lançadas: não há nada novo para lançar.');
-    return lines.join('\n');
-  }
-  if (invoice.modo === 'total') {
-    lines.push(es
-      ? `¿Apunto un solo gasto de ${formatMoney(records[0].amount)} con vencimiento ${due}? ¿Confirmas? (sí/no)`
-      : `Lanço um único gasto de ${formatMoney(records[0].amount)} com vencimento ${due}? Confirma? (sim/não)`);
+    blocks.push([t('Todas as compras já estavam no app: não há nada novo para lançar.', 'Todas las compras ya estaban en la app: no hay nada nuevo que apuntar.')]);
+  } else if (invoice.modo === 'total') {
+    blocks.push([t(`Lanço um único gasto de ${formatMoney(records[0].amount)} com vencimento ${due}? Confirma? (sim/não)`,
+      `¿Apunto un solo gasto de ${formatMoney(records[0].amount)} con vencimiento ${due}? ¿Confirmas? (sí/no)`)]);
   } else {
     const n = records.length;
-    const novas = matched.size ? (es ? (n === 1 ? ' nueva' : ' nuevas') : (n === 1 ? ' nova' : ' novas')) : '';
-    lines.push(es
-      ? `¿Apunto ${n === 1 ? 'la compra' : `las ${n} compras`}${novas} en la tarjeta con vencimiento ${due}? ¿Confirmas? (sí/no)`
-      : `Lanço ${n === 1 ? 'a compra' : `as ${n} compras`}${novas} no cartão com vencimento ${due}? Confirma? (sim/não)`);
+    const sum = formatMoney(round2(records.reduce((acc, record) => acc + Number(record.amount || 0), 0)));
+    const novos = matched.size ? t(n === 1 ? ' novo' : ' novos', n === 1 ? ' nuevo' : ' nuevos') : '';
+    blocks.push([t(`Lanço *${plural(n, 'lançamento', 'lançamentos')}${novos}* (${sum}) no cartão? Confirma? (sim/não)`,
+      `¿Apunto *${plural(n, 'movimiento', 'movimientos')}${novos}* (${sum}) en la tarjeta? ¿Confirmas? (sí/no)`)]);
   }
-  return lines.join('\n');
+  return blocks.map((block) => block.join('\n')).join('\n\n');
 }
 
 /** Frase final depois do "sim". */
 export function invoiceConfirmation(meta, locale = 'pt-BR') {
   const es = String(locale || '').toLowerCase().startsWith('es');
   const due = formatDate(meta.vencimento);
+  const card = meta.cartao ? ` ${meta.cartao}` : '';
   if (meta.modo === 'total') {
     return es
-      ? `Apuntado: factura${meta.cartao ? ` ${meta.cartao}` : ''} de ${formatMoney(meta.valor)}, vence el ${due}.`
-      : `Anotado: fatura${meta.cartao ? ` ${meta.cartao}` : ''} de ${formatMoney(meta.valor)}, vence em ${due}.`;
+      ? `✅ Apuntado: factura${card} de ${formatMoney(meta.valor)}, vence el ${due}.`
+      : `✅ Anotado: fatura${card} de ${formatMoney(meta.valor)}, vence em ${due}.`;
   }
+  const n = meta.quantidade;
+  const skipped = meta.ja_lancadas
+    ? (es ? `\n🔁 ${meta.ja_lancadas} ya ${meta.ja_lancadas === 1 ? 'estaba' : 'estaban'} en la app y no se ${meta.ja_lancadas === 1 ? 'duplicó' : 'duplicaron'}.` : `\n🔁 ${meta.ja_lancadas} já ${meta.ja_lancadas === 1 ? 'estava' : 'estavam'} no app e não ${meta.ja_lancadas === 1 ? 'foi duplicada' : 'foram duplicadas'}.`)
+    : '';
   return es
-    ? `Listo: ${meta.quantidade} ${meta.quantidade === 1 ? 'compra' : 'compras'} de la factura${meta.cartao ? ` ${meta.cartao}` : ''} apuntadas (${formatMoney(meta.valor)}), vencimiento ${due}.${meta.ja_lancadas ? ` ${meta.ja_lancadas} ya estaban en la app y no se duplicaron.` : ''} Puedes verlas en la app.`
-    : `Pronto: ${meta.quantidade} ${meta.quantidade === 1 ? 'compra' : 'compras'} da fatura${meta.cartao ? ` ${meta.cartao}` : ''} lançadas (${formatMoney(meta.valor)}), vencimento ${due}.${meta.ja_lancadas ? ` ${meta.ja_lancadas} já estavam no app e não foram duplicadas.` : ''} Dá para ver tudo no app.`;
+    ? `✅ Listo: ${n} ${n === 1 ? 'movimiento apuntado' : 'movimientos apuntados'} de la factura${card} (${formatMoney(meta.valor)}), vence el ${due}.${skipped}\nPuedes verlo todo en la app.`
+    : `✅ Pronto: ${n} ${n === 1 ? 'lançamento' : 'lançamentos'} da fatura${card} (${formatMoney(meta.valor)}), vencimento ${due}.${skipped}\nDá para ver tudo no app.`;
 }
 
 export function invoiceAlreadyImported(locale = 'pt-BR') {
@@ -497,17 +498,24 @@ export function lastInvoiceImport(records = []) {
 export function undoInvoiceSummary(meta, locale = 'pt-BR') {
   const es = String(locale || '').toLowerCase().startsWith('es');
   const due = isDate(meta.vencimento) ? formatDate(meta.vencimento) : '';
-  const card = meta.cartao ? ` (${meta.cartao}${due ? (es ? `, vence el ${due}` : `, vencimento ${due}`) : ''})` : (due ? ` (${due})` : '');
-  return es
-    ? `Deshago la última importación de factura${card}: ${meta.quantidade} ${meta.quantidade === 1 ? 'movimiento' : 'movimientos'}, ${formatMoney(meta.valor)}. Se archivan y dejan de contar en la app. ¿Confirmas? (sí/no)`
-    : `Desfaço a última importação de fatura${card}: ${meta.quantidade} ${meta.quantidade === 1 ? 'lançamento' : 'lançamentos'}, ${formatMoney(meta.valor)}. Eles serão arquivados e deixam de contar no app. Confirma? (sim/não)`;
+  const n = meta.quantidade;
+  const lines = [es ? '↩️ *Deshacer la última importación de factura*' : '↩️ *Desfazer a última importação de fatura*'];
+  if (meta.cartao) lines.push(`• ${meta.cartao}`);
+  if (due) lines.push(es ? `• Vence el ${due}` : `• Vencimento ${due}`);
+  lines.push(es ? `• ${n} ${n === 1 ? 'movimiento' : 'movimientos'}, ${formatMoney(meta.valor)}` : `• ${n} ${n === 1 ? 'lançamento' : 'lançamentos'}, ${formatMoney(meta.valor)}`);
+  lines.push('');
+  lines.push(es
+    ? 'Se archivan y dejan de contar en la app (se pueden restaurar). ¿Confirmas? (sí/no)'
+    : 'Eles serão arquivados e deixam de contar no app (dá para restaurar). Confirma? (sim/não)');
+  return lines.join('\n');
 }
 
 export function undoInvoiceConfirmation(meta, locale = 'pt-BR') {
   const es = String(locale || '').toLowerCase().startsWith('es');
+  const n = meta.quantidade;
   return es
-    ? `Hecho: deshice la importación (${meta.quantidade} ${meta.quantidade === 1 ? 'movimiento archivado' : 'movimientos archivados'}, ${formatMoney(meta.valor)}). Si quieres, envía la factura otra vez.`
-    : `Feito: desfiz a importação (${meta.quantidade} ${meta.quantidade === 1 ? 'lançamento arquivado' : 'lançamentos arquivados'}, ${formatMoney(meta.valor)}). Se quiser, mande a fatura de novo.`;
+    ? `✅ Hecho: importación deshecha (${n} ${n === 1 ? 'movimiento archivado' : 'movimientos archivados'}, ${formatMoney(meta.valor)}).\nSi quieres, envía la factura otra vez.`
+    : `✅ Feito: importação desfeita (${n} ${n === 1 ? 'lançamento arquivado' : 'lançamentos arquivados'}, ${formatMoney(meta.valor)}).\nSe quiser, mande a fatura de novo.`;
 }
 
 export function nothingToUndo(locale = 'pt-BR') {
