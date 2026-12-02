@@ -20,6 +20,7 @@ import {
 } from './application/planner/plannerLocalEventStore.js';
 import { executeWithResilience } from './application/resilience/executeWithResilience.js';
 import { normalizeLazyLoadError } from './application/resilience/errorNormalization.js';
+import { installStaleBuildRecovery, recoverFromStaleBuild } from './application/resilience/staleBuildRecovery.js';
 import { InMemoryErrorReporter } from './application/resilience/errorReporter.js';
 import {
   createMutationAttemptContext,
@@ -131,6 +132,7 @@ export function bootstrapApp() {
   installRecordFormValidationGlobals(globalThis);
   installRecordListRendererGlobals(globalThis);
   installImportacaoLazyLoader(globalThis);
+  installStaleBuildRecovery(globalThis);
   installFinancialSelectorGlobals(globalThis);
   installMonthlyDetailSelectorGlobals(globalThis);
   globalThis.lucide?.createIcons?.();
@@ -157,6 +159,7 @@ export function bootstrapApp() {
     .catch((error) => {
       endAppBoot(globalThis);
       bootstrapTrace.finish('error', { stage: 'legacy_or_firebase' });
+      recoverFromStaleBuild(error, globalThis);
       const normalized = normalizeLazyLoadError(error, { operation: 'bootstrap_legacy' });
       globalThis.financeApp?.resilience?.errorReporter?.report?.({ error: normalized, operation: 'bootstrap_legacy' });
       console.error('Falha ao inicializar legado', normalized.code);
@@ -200,6 +203,7 @@ export function installHourControlLazyLoader(target = globalThis) {
       })
       .catch((error) => {
         state.promise = null;
+        recoverFromStaleBuild(error, target);
         const normalized = normalizeLazyLoadError(error, { operation: 'hour_control_active_ui' });
         target.financeApp?.resilience?.errorReporter?.report?.({ error: normalized, operation: 'hour_control_active_ui' });
         target.showToast?.('Nao foi possivel carregar Controle de Horas. Tente novamente.', true);
@@ -261,6 +265,7 @@ export function installReportExportLazyLoader(target = globalThis) {
       })
       .catch((error) => {
         state.promise = null;
+        recoverFromStaleBuild(error, target);
         const normalized = normalizeLazyLoadError(error, { operation: 'report_export_active_ui' });
         target.financeApp?.resilience?.errorReporter?.report?.({ error: normalized, operation: 'report_export_active_ui' });
         target.showToast?.('Nao foi possivel carregar Relatorio PDF. Tente novamente.', true);
@@ -300,6 +305,7 @@ export function installImportacaoLazyLoader(target = globalThis) {
       })
       .catch((error) => {
         state.promise = null;
+        recoverFromStaleBuild(error, target);
         const normalized = normalizeLazyLoadError(error, { operation: 'import_active_ui' });
         target.financeApp?.resilience?.errorReporter?.report?.({ error: normalized, operation: 'import_active_ui' });
         target.showToast?.('Nao foi possivel carregar Importacao. Tente novamente.', true);
@@ -396,6 +402,7 @@ export function installSettingsLazyLoader(target = globalThis) {
       })
       .catch((error) => {
         state.promise = null;
+        recoverFromStaleBuild(error, target);
         const normalized = normalizeLazyLoadError(error, { operation: 'settings_active_ui' });
         target.financeApp?.resilience?.errorReporter?.report?.({ error: normalized, operation: 'settings_active_ui' });
         target.showToast?.('Nao foi possivel carregar Configuracoes. Tente novamente.', true);
@@ -441,6 +448,7 @@ export function installBudgetsLazyLoader(target = globalThis) {
         .then((module) => module.installBudgetsUi(target))
         .catch((error) => {
           state.promise = null;
+          recoverFromStaleBuild(error, target);
           const normalized = normalizeLazyLoadError(error, { operation: 'budgets_ui' });
           target.financeApp?.resilience?.errorReporter?.report?.({ error: normalized, operation: 'budgets_ui' });
           target.showToast?.('Nao foi possivel carregar Orcamentos. Tente novamente.', true);
@@ -486,6 +494,7 @@ export function installParcelamentosLazyLoader(target = globalThis) {
       .then((module) => module.installParcelamentosRenderer(target))
       .catch((error) => {
         state.promise = null;
+        recoverFromStaleBuild(error, target);
         const normalized = normalizeLazyLoadError(error, { operation: 'parcelamentos_renderer' });
         target.financeApp?.resilience?.errorReporter?.report?.({ error: normalized, operation: 'parcelamentos_renderer' });
         target.showToast?.('Nao foi possivel carregar Parcelamentos. Tente novamente.', true);
@@ -554,6 +563,7 @@ export function installPlannerLazyLoader(target = globalThis) {
       })
       .catch((error) => {
         state.promise = null;
+        recoverFromStaleBuild(error, target);
         const normalized = normalizeLazyLoadError(error, { operation: 'planner_active_ui' });
         target.financeApp?.resilience?.errorReporter?.report?.({ error: normalized, operation: 'planner_active_ui' });
         target.showToast?.('Nao foi possivel carregar o Planner. Tente novamente.', true);
@@ -714,6 +724,7 @@ export async function installFirebaseServicesWhenReady(target = globalThis) {
       target.__financeFirebaseServicesInstalled = false;
       firebaseTrace.finish('error', { stage: 'install_services' });
       markBootstrap('finance-auth-init-end', target);
+      recoverFromStaleBuild(error, target);
       const normalized = normalizeLazyLoadError(error, { operation: 'install_firebase_services' });
       target.financeApp?.resilience?.errorReporter?.report?.({ error: normalized, operation: 'install_firebase_services' });
       console.error('Erro ao carregar servicos Firebase', normalized.code);
