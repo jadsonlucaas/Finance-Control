@@ -56,10 +56,10 @@ describe('whatsapp-api: fatura de cartao', () => {
     expect(prepared.body.status).toBe('aguardando_confirmacao');
     expect(prepared.body.itens).toBe(5);
     const resumo = prepared.body.resposta_usuario;
-    expect(resumo).toContain('Factura Nubank, vence el 10/12/2026');
-    expect(resumo).toContain('5 compras');
-    expect(resumo).toContain('Cuotas: 1 compra a plazos suma');
-    expect(resumo).toContain('intereses/comisiones');
+    expect(resumo).toContain('🧾 *Factura Nubank* · vence el 10/12/2026');
+    expect(resumo).toContain('4 compras');
+    expect(resumo).toContain('• Cuotas: 1 compra a plazos');
+    expect(resumo).toContain('Intereses/comisiones');
     expect(resumo).toContain('Créditos/devoluciones');
     expect(resumo).toMatch(/¿Confirmas\? \(sí\/no\)$/);
     expect(resumo.length).toBeLessThanOrEqual(1000);
@@ -67,7 +67,7 @@ describe('whatsapp-api: fatura de cartao', () => {
 
     const confirmed = await call('acoes/confirmar', {});
     expect(confirmed.status).toBe(200);
-    expect(confirmed.body.resposta_usuario).toContain('5 compras de la factura Nubank apuntadas');
+    expect(confirmed.body.resposta_usuario).toContain('5 movimientos apuntados de la factura Nubank');
     const saved = await records();
     expect(saved).toHaveLength(5);
     saved.forEach((record) => {
@@ -94,7 +94,7 @@ describe('whatsapp-api: fatura de cartao', () => {
   it('modo total grava um unico lancamento, em portugues para +55', async () => {
     const { call, records } = setup({ phone: PHONE_BR });
     const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: { ...FATURA, modo: 'total' } });
-    expect(prepared.body.resposta_usuario).toContain('Fatura Nubank, vence em 10/12/2026: R$ 389,70');
+    expect(prepared.body.resposta_usuario).toContain('🧾 *Fatura Nubank* · vence em 10/12/2026\nTotal: *R$ 389,70*');
     expect(prepared.body.resposta_usuario).toContain('Lanço um único gasto de R$ 389,70');
     expect(prepared.body.resposta_usuario).toMatch(/Confirma\? \(sim\/não\)$/);
     await call('acoes/confirmar', {});
@@ -150,7 +150,7 @@ describe('whatsapp-api: fatura nao duplica o que ja foi lancado', () => {
     expect(prepared.body.itens).toBe(2);
     expect(prepared.body.ja_lancadas).toBe(3);
     expect(prepared.body.resposta_usuario).toContain('Já lançadas no app (não vou duplicar): 3 compras');
-    expect(prepared.body.resposta_usuario).toContain('Lanço as 2 compras novas no cartão');
+    expect(prepared.body.resposta_usuario).toContain('Lanço *2 lançamentos novos*');
     expect(prepared.body.resposta_usuario.length).toBeLessThanOrEqual(1000);
 
     const confirmed = await call('acoes/confirmar', {});
@@ -173,7 +173,7 @@ describe('whatsapp-api: fatura nao duplica o que ja foi lancado', () => {
     const { call } = setup({ phone: PHONE_BR });
     await call('acoes/preparar', { acao: 'registrar_despesa', dados: { descricao: 'Fatura Nubank', valor: 389.7, vencimento: '2026-12-10' } });
     const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
-    expect(prepared.body.resposta_usuario).toContain('Atenção: já existe "Fatura Nubank" de R$ 389,70');
+    expect(prepared.body.resposta_usuario).toContain('⚠️ Já existe "Fatura Nubank" de R$ 389,70');
   });
 });
 
@@ -210,7 +210,7 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
   it('avisa quando a moeda da fatura e diferente da conta', async () => {
     const { call } = setup();
     const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: { ...FATURA, moeda: 'USD' } });
-    expect(prepared.body.resposta_usuario).toContain('la factura está en USD y tu cuenta en BRL');
+    expect(prepared.body.resposta_usuario).toContain('Factura en USD y cuenta en BRL');
   });
 
   it('documento/autorizar devolve as categorias do usuario (sem as de reserva)', async () => {
@@ -263,7 +263,7 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
     };
     const resumo = (await call('acoes/preparar', { acao: 'importar_fatura', dados })).body.resposta_usuario;
     expect(resumo).toContain('Total comprobado');
-    expect(resumo).toContain('100,00 de pagos anticipados');
+    expect(resumo).toContain('− R$ 100,00 pagado antes');
   });
 
   it('se a diferenca nao se explica, mostra quanto falta', async () => {
@@ -318,7 +318,7 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
     const prepared = await call('acoes/preparar', { acao: 'desfazer_fatura', dados: {} });
     expect(prepared.body.status).toBe('aguardando_confirmacao');
     expect(prepared.body.itens).toBe(2);
-    expect(prepared.body.resposta_usuario).toContain('Deshago la última importación de factura');
+    expect(prepared.body.resposta_usuario).toContain('↩️ *Deshacer la última importación de factura*');
     expect(await active()).toHaveLength(7);
 
     const done = await call('acoes/confirmar', {});
