@@ -8,13 +8,13 @@ import { installmentConfirmation, registrationConfirmation } from './confirmatio
 import { addMonthsClamped, createInstallmentSeries } from '../../../src/domain/installmentSeries.js';
 import { toPublicRecord } from './queries.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
-import { buildInvoiceRecords, invoiceAlreadyImported, invoiceConfirmation, invoiceKey, invoiceSummary, matchExistingRecords, normalizeInvoice } from './invoiceImport.js';
+import { buildInvoiceRecords, invoiceAlreadyImported, invoiceConfirmation, invoiceKey, invoiceSummary, lastInvoiceImport, matchExistingRecords, normalizeInvoice, nothingToUndo, undoInvoiceConfirmation, undoInvoiceSummary } from './invoiceImport.js';
 import { autoExpenseCategory, autoPaymentMethod, buildPaymentMethods, buildReferenceCatalog, canonicalPaymentMethod, resolveExpenseCategory } from './references.js';
 
 export const PENDING_ACTION_TTL_MS = 10 * 60 * 1000;
 // Uma confirmacao parada em processing por mais que isso (queda do processo) pode ser retomada.
 export const STALE_PROCESSING_MS = 2 * 60 * 1000;
-export const ACTIONS = Object.freeze(['registrar_despesa', 'registrar_receita', 'marcar_pago', 'editar', 'excluir', 'importar_fatura']);
+export const ACTIONS = Object.freeze(['registrar_despesa', 'registrar_receita', 'marcar_pago', 'editar', 'excluir', 'importar_fatura', 'desfazer_fatura']);
 const SOURCE_CHANNEL = 'future_integration';
 const CREATED_BY_ID = 'whatsapp-api';
 const MAX_TEXT = 140;
@@ -337,7 +337,17 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     if (acao === 'registrar_receita' && dados.parcelas !== undefined && dados.parcelas !== null && dados.parcelas !== '') {
       throw badRequest('INSTALLMENTS_ONLY_FOR_EXPENSES', 'Parcelamento so vale para despesas.');
     }
-    if (acao === 'importar_fatura') {
+    if (acao === 'desfazer_fatura') {
+      // Arquiva os lancamentos da ultima importacao de fatura (so apos o "sim").
+      const { records: existing } = await loadLookups(uid);
+      const last = lastInvoiceImport(existing);
+      if (!last) {
+        const texto = nothingToUndo(prefs.locale);
+        return { status: 'nada_a_desfazer', acao, resumo: texto, resposta_usuario: texto };
+      }
+      pending.undo = last;
+      resumo = undoInvoiceSummary(last, prefs.locale);
+    } else if (acao === 'importar_fatura') {
       // Fatura lida pelo n8n: varios lancamentos (ou um so com o total), gravados so apos o "sim".
       const invoice = normalizeInvoice(dados);
       const key = invoiceKey(uid, invoice);
@@ -412,7 +422,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     }
 
     pending.resumo = resumo;
-    pending.request_fingerprint = fingerprint({ acao, record: pending.record, records: pending.records, record_id: pending.record_id, patch: pending.patch });
+    pending.request_fingerprint = fingerprint({ acao, record: pending.record, records: pending.records, record_id: pending.record_id, patch: pending.patch, undo: pending.undo ? pending.undo.ids : undefined });
     // Uma acao pendente por vez: a nova substitui as anteriores, entao o "sim" do usuario
     // so pode confirmar o ultimo resumo que ele viu.
     await store.cancelPendingActions(uid, nowIso);
@@ -429,6 +439,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       acao,
       resumo,
       ...(pending.fatura ? { resposta_usuario: resumo, itens: pending.fatura.quantidade, ja_lancadas: pending.fatura.ja_lancadas } : {}),
+      ...(pending.undo ? { resposta_usuario: resumo, itens: pending.undo.quantidade } : {}),
       expira_em: pending.expires_at,
       // Cadastro e automatico (o usuario corrige depois, se quiser); pagar/editar/excluir pedem "sim".
       instrucao: 'Mostre o resumo ao usuario e so chame confirmar apos um "sim" explicito.'
@@ -497,9 +508,20 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     let before = null;
     let after = null;
     const isCreate = Boolean(pending.record || pending.records);
-    const operation = isCreate ? 'create' : (pending.acao === 'excluir' ? 'archive' : 'update');
+    const operation = isCreate ? 'create' : (pending.acao === 'excluir' || pending.undo ? 'archive' : 'update');
     try {
-      if (pending.records) {
+      if (pending.undo) {
+        // Arquiva cada lancamento da importacao; os ja arquivados (retomada) ficam como estao.
+        const patch = { archived: true, archived_at: nowIso, updated_at: nowIso, processed_at: nowIso, correlation_id: pending.correlation_id };
+        for (const id of pending.undo.ids) {
+          const record = await store.getRecord(uid, id);
+          if (!record || record.archived === true) continue;
+          await store.updateRecord(uid, id, patch);
+          if (!before) before = { ...record, id };
+        }
+        recordId = pending.undo.ids[0];
+        after = before ? { ...before, ...patch } : { id: recordId, archived: true };
+      } else if (pending.records) {
         const stamp = { idempotency_key: idempotencyKey, correlation_id: pending.correlation_id, created_at: nowIso, updated_at: nowIso, processed_at: nowIso };
         const items = pending.records.map((record, index) => ({ id: pending.record_ids?.[index] || `${receiptId}_${index + 1}`, data: { ...record, ...stamp } }));
         await store.createRecords(uid, items);
@@ -551,7 +573,10 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       mensagem: pending.acao === 'excluir' ? 'Lancamento arquivado.' : 'Acao concluida.'
     };
     // Cadastro automatico: frase pronta no idioma do numero; o agente so repassa.
-    if (pending.fatura) {
+    if (pending.undo) {
+      result.desfeito = { quantidade: pending.undo.quantidade, valor: pending.undo.valor };
+      result.resposta_usuario = undoInvoiceConfirmation(pending.undo, prefs.locale);
+    } else if (pending.fatura) {
       result.fatura = pending.fatura;
       result.resposta_usuario = invoiceConfirmation(pending.fatura, prefs.locale);
     } else if (pending.records) {

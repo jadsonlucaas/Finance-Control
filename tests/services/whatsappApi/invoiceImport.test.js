@@ -11,12 +11,12 @@ const PHONE_ES = '+34 637 210 215';
 const PHONE_BR = '+55 92 99999 0000';
 const UID = 'user-a';
 
-function setup({ now = new Date('2026-12-01T12:00:00Z'), phone = PHONE_ES, dailyLimits } = {}) {
+function setup({ now = new Date('2026-12-01T12:00:00Z'), phone = PHONE_ES, dailyLimits, clock } = {}) {
   const shared = DEFAULT_CATEGORIES.map((item, index) => ({ id: `cat_${index}`, type: 'categoria', category_name: item.nome, macro_category: item.macro }));
   const store = createMemoryStore({ [UID]: [] }, { shared });
   const resolver = createPhoneResolver(parsePhoneLinks(JSON.stringify([{ telefone: phone, uid: UID, chatwootAccountId: '3' }])));
   let counter = 0;
-  const app = createApp({ store, resolver, apiKey: API_KEY, now: () => now, dailyLimits, logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() }, newId: () => `id-${++counter}` });
+  const app = createApp({ store, resolver, apiKey: API_KEY, now: clock || (() => now), dailyLimits, logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() }, newId: () => `id-${++counter}` });
   const call = (route, body) => app.handle({ method: 'POST', path: `/internal/whatsapp/${route}`, headers: { 'x-api-key': API_KEY }, body: { telefone: phone, accountId: 3, ...body } });
   const records = async () => (await store.listFinanceRecords(UID)).filter((record) => record.type === 'saida');
   return { store, call, records };
@@ -299,5 +299,33 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
     expect(saved.filter((record) => record.amount === 10)).toHaveLength(1);
     const named = normalizeInvoice({ vencimento: '2026-12-04', itens: [{ descricao: 'JADSON LUCAS DA SILVA', valor: 492.66, encargos: 46.98, tipo: 'financiamento' }] });
     expect(named.charges[0].descricao).toBe('Pix/saque no crédito (juros/IOF)');
+  });
+
+  it('desfazer_fatura arquiva so a ultima importacao, depois do sim', async () => {
+    let current = new Date('2026-12-01T12:00:00Z');
+    const { call, store } = setup({ clock: () => current });
+    const active = async () => (await store.listFinanceRecords(UID)).filter((record) => record.type === 'saida' && record.archived !== true);
+    expect((await call('acoes/preparar', { acao: 'desfazer_fatura', dados: {} })).body.status).toBe('nada_a_desfazer');
+
+    await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    await call('acoes/confirmar', {});
+    const second = { cartao: 'Itaú', vencimento: '2026-12-15', itens: [{ descricao: 'Padaria', valor: 12, data: '2026-11-20' }, { descricao: 'Cinema', valor: 40, data: '2026-11-21' }] };
+    current = new Date('2026-12-01T12:05:00Z');
+    await call('acoes/preparar', { acao: 'importar_fatura', dados: second });
+    await call('acoes/confirmar', {});
+    expect(await active()).toHaveLength(7);
+
+    const prepared = await call('acoes/preparar', { acao: 'desfazer_fatura', dados: {} });
+    expect(prepared.body.status).toBe('aguardando_confirmacao');
+    expect(prepared.body.itens).toBe(2);
+    expect(prepared.body.resposta_usuario).toContain('Deshago la última importación de factura');
+    expect(await active()).toHaveLength(7);
+
+    const done = await call('acoes/confirmar', {});
+    expect(done.status).toBe(200);
+    expect(done.body.resposta_usuario).toContain('2 movimientos archivados');
+    const left = await active();
+    expect(left).toHaveLength(5);
+    expect(left.some((record) => record.due_date === '2026-12-15')).toBe(false);
   });
 });
