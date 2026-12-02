@@ -26,7 +26,10 @@ const SUMMARY_CATEGORIES = 4;
 const SUMMARY_LARGEST = 3;
 
 // Pagamento da fatura anterior nao e compra: fica fora da importacao.
-const PAYMENT_LINE = /\b(pagamento|pgto|pago)\b.*\b(recebido|efetuado|fatura|factura|tarjeta|cartao)\b|\bpago de (la )?(factura|tarjeta)\b|\bpagamento (de )?fatura\b/;
+const PAYMENT_LINE = /\b(pagamento|pagto|pgto|pago)\b.*\b(recebido|efetuado|fatura|factura|tarjeta|cartao|obrigado|deb|debito|c\/c|conta)\b|\bpago de (la )?(factura|tarjeta)\b|\bpagamento (de )?fatura\b/;
+const LINE_TYPES = new Set(['compra', 'parcela', 'tarifa', 'credito', 'pagamento']);
+// "BRANDAO COLCHOES 01/21", "LOJA X PARC 03/10": a parcela sai da descricao (vai para o sufixo "(1/21)").
+const INSTALLMENT_IN_TEXT = /\s*\b(?:parc(?:ela)?\.?\s*)?(\d{1,3})\s*\/\s*(\d{1,3})\b\s*/i;
 const CREDIT_LINE = /\b(estorno|credito|reembolso|devolucao|devolucion|abono|cashback|desconto|descuento)\b/;
 const FEE_LINE = /\b(anuidade|anualidad|cuota anual|juros|interes(es)?|iof|multa|encargo|encargos|tarifa|comision|seguro|mora)\b/;
 
@@ -70,29 +73,34 @@ export function normalizeInvoice(dados = {}) {
     const amount = parseAmount(item.valor);
     if (!descricao || !Number.isFinite(amount) || amount === 0 || Math.abs(amount) > 10_000_000) return;
     const key = normalizeKey(descricao);
-    if (PAYMENT_LINE.test(key)) {
+    // Tipo da linha dito pela IA vale mais que as palavras da descricao.
+    const lineType = LINE_TYPES.has(String(item.tipo || '')) ? String(item.tipo) : '';
+    if (lineType === 'pagamento' || (!lineType && PAYMENT_LINE.test(key))) {
       payments += 1;
       return;
     }
-    if (amount < 0 || item.credito === true || (CREDIT_LINE.test(key) && !FEE_LINE.test(key))) {
+    if (lineType === 'credito' || amount < 0 || item.credito === true || (!lineType && CREDIT_LINE.test(key) && !FEE_LINE.test(key))) {
       credits.push({ descricao, valor: round2(Math.abs(amount)) });
       return;
     }
     const data = isDate(String(item.data || '')) && String(item.data) <= vencimento ? String(item.data) : vencimento;
-    const parcela = parseInstallment(item.parcela) || parseInstallment(/\b\d{1,3}\s*\/\s*\d{1,3}\b/.exec(descricao)?.[0]);
+    const inText = INSTALLMENT_IN_TEXT.exec(descricao);
+    const parcela = parseInstallment(item.parcela) || (inText ? parseInstallment(`${inText[1]}/${inText[2]}`) : null);
+    const cleanDescription = parcela && inText ? (descricao.replace(INSTALLMENT_IN_TEXT, ' ').trim() || descricao) : descricao;
     charges.push({
-      descricao,
+      descricao: cleanDescription,
       valor: round2(amount),
       data,
       parcela,
       categoria: sanitizeText(item.categoria),
-      tarifa: FEE_LINE.test(key)
+      tarifa: lineType === 'tarifa' || FEE_LINE.test(key)
     });
   });
   if (!charges.length) throw badRequest('INVOICE_ITEMS_REQUIRED', 'Nenhuma compra valida encontrada na fatura.');
 
   const declaredTotal = parseAmount(dados.total);
   return {
+    moeda: sanitizeText(dados.moeda).toUpperCase().slice(0, 3),
     cartao: sanitizeText(dados.cartao).slice(0, 40),
     forma_pagamento: sanitizeText(dados.forma_pagamento),
     vencimento,
@@ -120,6 +128,52 @@ function paymentMethodFor(invoice, paymentMethods) {
   return existing || canonicalPaymentMethod(paymentMethods, wanted);
 }
 
+// "UBER *TRIP 123", "Uber" -> "uber"; "GERALDS BURGER LTDA" -> "geralds burger".
+const MERCHANT_NOISE = new Set(['ltda', 'me', 'sa', 'eireli', 'epp', 'com', 'br', 'www', 'pag', 'pagseguro', 'mp', 'ifd', 'parc', 'parcela']);
+export function merchantKey(text) {
+  const words = normalizeKey(text).replace(/[^a-z0-9 ]+/g, ' ').split(' ')
+    .filter((word) => word && !/^\d+$/.test(word) && !MERCHANT_NOISE.has(word) && word.length > 1);
+  return words.slice(0, 2).join(' ');
+}
+
+/**
+ * Categoria que o usuario ja usa para o mesmo estabelecimento (lancamentos dele, menos "Outros").
+ * Chave pelas 2 primeiras palavras e tambem pela 1a (ex.: "uber trip" e "uber").
+ */
+export function buildCategoryHistory(records = []) {
+  const counts = new Map();
+  records.forEach((record) => {
+    if (!record || record.type !== 'saida' || record.archived === true) return;
+    const name = String(record.category_name || '').trim();
+    if (!name || normalizeKey(name) === 'outros') return;
+    const full = merchantKey(record.description || record.purchase_name);
+    if (!full) return;
+    [full, full.split(' ')[0]].forEach((key) => {
+      if (!key || key.length < 3) return;
+      const byCategory = counts.get(key) || new Map();
+      const id = `${name}|${record.macro_category || ''}`;
+      byCategory.set(id, (byCategory.get(id) || 0) + 1);
+      counts.set(key, byCategory);
+    });
+  });
+  const history = new Map();
+  counts.forEach((byCategory, key) => {
+    const [best] = [...byCategory.entries()].sort((a, b) => b[1] - a[1]);
+    const [category_name, macro_category] = best[0].split('|');
+    history.set(key, { category_name, macro_category: macro_category || undefined });
+  });
+  return history;
+}
+
+function categoryFor(item, lookups, history) {
+  const full = merchantKey(item.descricao);
+  const known = full && (history.get(full) || (full.split(' ')[0].length >= 4 ? history.get(full.split(' ')[0]) : null));
+  if (known && lookups.catalog.categorias.some((entry) => entry.nome === known.category_name)) return known;
+  // "Outros" vindo da IA nao e escolha de verdade: tenta antes as palavras da descricao.
+  const generic = ['outros', 'otros', 'outro', 'otro'].includes(normalizeKey(item.categoria));
+  return autoExpenseCategory(lookups.catalog, { descricao: item.descricao, categoria: generic ? '' : item.categoria });
+}
+
 /** Lancamentos (sem id) prontos para o contrato de dados. */
 export function buildInvoiceRecords(invoice, { lookups, nowIso, base }) {
   const paymentMethod = paymentMethodFor(invoice, lookups.paymentMethods);
@@ -141,10 +195,11 @@ export function buildInvoiceRecords(invoice, { lookups, nowIso, base }) {
     const category = autoExpenseCategory(lookups.catalog, { descricao, categoria: '' });
     return [{ ...common, description: descricao, amount, occurred_date: invoice.vencimento, category_name: category.category_name, macro_category: category.macro_category }];
   }
+  const history = buildCategoryHistory(lookups.records || []);
   return invoice.charges.map((item) => {
     const suffix = item.parcela && !/\(\d+\/\d+\)\s*$/.test(item.descricao) ? ` (${item.parcela.current}/${item.parcela.total})` : '';
     const description = `${item.descricao}${suffix}`.slice(0, MAX_TEXT);
-    const category = autoExpenseCategory(lookups.catalog, { descricao: item.descricao, categoria: item.categoria });
+    const category = categoryFor(item, lookups, history);
     item.category_name = category.category_name;
     return { ...common, description, amount: item.valor, occurred_date: item.data, category_name: category.category_name, macro_category: category.macro_category };
   });
@@ -214,7 +269,7 @@ function categoryLabel(name, es) {
  * Resumo da fatura para o usuario confirmar (curto: ate ~1000 caracteres para caber nos botoes).
  * records: os lancamentos ja montados (com categoria resolvida).
  */
-export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = new Map(), totalRecord = null } = {}) {
+export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = new Map(), totalRecord = null, currency = '' } = {}) {
   const es = String(locale || '').toLowerCase().startsWith('es');
   const due = formatDate(invoice.vencimento);
   const card = invoice.cartao;
@@ -269,6 +324,11 @@ export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = n
       : `Obs.: a soma lida (${formatMoney(computed)}) não bate com o total da fatura; confira antes de confirmar.`);
   }
 
+  if (invoice.moeda && currency && invoice.moeda !== String(currency).toUpperCase()) {
+    lines.push(es
+      ? `Ojo: la factura está en ${invoice.moeda} y tu cuenta en ${String(currency).toUpperCase()}; los importes se apuntan tal cual, sin convertir.`
+      : `Atenção: a fatura está em ${invoice.moeda} e sua conta em ${String(currency).toUpperCase()}; os valores entram como estão, sem conversão.`);
+  }
   if (invoice.modo !== 'total' && matched.size) {
     const skipped = [...matched.keys()].map((index) => invoice.charges[index]);
     const sum = round2(skipped.reduce((acc, item) => acc + item.valor, 0));

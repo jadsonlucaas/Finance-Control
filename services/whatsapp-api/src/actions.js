@@ -360,7 +360,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       const keep = (_, index) => invoice.modo === 'total' || !matches.matched.has(index);
       const records = allRecords.filter(keep);
       const recordIds = allIds.filter(keep);
-      resumo = invoiceSummary(invoice, records, prefs.locale, matches);
+      resumo = invoiceSummary(invoice, records, prefs.locale, { ...matches, currency: prefs.currency });
       if (!records.length) {
         return { status: 'nada_a_lancar', acao, resumo, resposta_usuario: resumo, itens: 0, ja_lancadas: matches.matched.size };
       }

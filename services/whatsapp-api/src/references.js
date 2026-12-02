@@ -207,15 +207,19 @@ const CATEGORY_KEYWORDS = Object.freeze([
   ['Investimentos', ['investi', 'inverti', 'inversion', 'acoes', 'acciones', 'cripto', 'bitcoin', 'tesouro', 'cdb', 'fondo']],
   ['Alimentação', ['mercado', 'supermercado', 'super', 'cafe', 'almoco', 'janta', 'jantar', 'restaurante', 'lanche', 'comida',
     'ifood', 'padaria', 'pao', 'cena', 'desayuno', 'almuerzo', 'pizza', 'bar', 'cerveja', 'cerveza', 'panaderia', 'acougue',
-    'feira', 'hamburguer', 'sushi', 'merienda', 'tapas', 'mercadona', 'carrefour', 'lidl']],
+    'feira', 'hamburguer', 'sushi', 'merienda', 'tapas', 'mercadona', 'carrefour', 'lidl', 'burger', 'lanchonete',
+    'restaurant', 'churrascaria', 'pizzaria', 'acai', 'sorveteria', 'atacadao', 'assai', 'supermercados', 'hortifruti',
+    'mcdonalds', 'bk', 'subway', 'confeitaria', 'cafeteria', 'emporio', 'mercearia']],
   ['Transporte', ['uber', 'taxi', 'cabify', 'gasolina', 'combustivel', 'combustible', 'onibus', 'autobus', 'metro', 'bus',
-    'estacionamento', 'parking', 'aparcamiento', 'peaje', 'pedagio', 'tren', 'renfe', 'passagem', 'billete', 'bolt']],
+    'estacionamento', 'parking', 'aparcamiento', 'peaje', 'pedagio', 'tren', 'renfe', 'passagem', 'billete', 'bolt',
+    'posto', 'combustiveis', 'shell', 'ipiranga', 'petrobras', 'gasolinera', 'repsol', 'cepsa', 'autopista', '99app', 'sem parar']],
   ['Habitação', ['aluguel', 'alquiler', 'luz', 'agua', 'internet', 'condominio', 'gas', 'energia', 'comunidad', 'hipoteca', 'iptu', 'ibi']],
   ['Assinaturas', ['netflix', 'spotify', 'assinatura', 'suscripcion', 'prime', 'youtube', 'icloud', 'disney', 'hbo', 'max', 'chatgpt']],
   ['Lazer', ['cinema', 'cine', 'show', 'concierto', 'viagem', 'viaje', 'passeio', 'juego', 'jogo', 'teatro', 'museu', 'museo', 'fiesta', 'festa']],
   ['Vestuário', ['roupa', 'ropa', 'sapato', 'zapato', 'tenis', 'camisa', 'camiseta', 'zara', 'calca', 'pantalon', 'vestido']],
   ['Cuidados pessoais', ['farmacia', 'remedio', 'medicamento', 'salao', 'peluqueria', 'barbeiro', 'barberia', 'academia',
-    'gimnasio', 'gym', 'cabelo', 'pelo', 'dentista', 'medico', 'consulta']],
+    'gimnasio', 'gym', 'cabelo', 'pelo', 'dentista', 'medico', 'consulta', 'drogaria', 'drogasil', 'raia', 'pague menos',
+    'clinica', 'laboratorio', 'otica', 'perfumaria', 'boticario', 'natura']],
   ['Educação', ['curso', 'escola', 'colegio', 'faculdade', 'universidad', 'livro', 'libro', 'mensalidade', 'matricula']]
 ]);
 const FALLBACK_CATEGORY = 'Outros';
