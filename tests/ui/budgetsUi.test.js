@@ -92,14 +92,16 @@ function fakeWindow() {
     getElementById: (id) => (id === 'view-orcamentos' ? view : (inputs[id] || null)),
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); }
   };
-  const target = { document: documentRef, financeApp: {}, allRecords: records, addEventListener: () => {} };
+  const windowListeners = {};
+  const target = { document: documentRef, financeApp: {}, allRecords: records, addEventListener: (type, fn) => { (windowListeners[type] ||= []).push(fn); } };
+  const emitWindow = (type) => (windowListeners[type] || []).forEach((fn) => fn({}));
   const form = { querySelector: (selector) => inputs[selector.slice(1)] };
   const submit = () => (listeners.submit || []).forEach((fn) => fn({ target: { closest: (sel) => (sel === '[data-budget-form]' ? form : null) }, preventDefault: vi.fn() }));
   const click = (attrs) => (listeners.click || []).forEach((fn) => fn({
     target: { closest: () => ({ hasAttribute: (name) => name in attrs, getAttribute: (name) => attrs[name] }) }
   }));
   const change = (id, value) => (listeners.change || []).forEach((fn) => fn({ target: { id, value } }));
-  return { target, view, inputs, submit, click, change };
+  return { target, view, inputs, submit, click, change, emitWindow };
 }
 
 function fakeService() {
@@ -130,6 +132,21 @@ describe('tela de orcamentos: interacao', () => {
     expect(view.innerHTML).toContain('data-budget-row="cat_alimentacao"');
     service.emit([]);
     expect(view.innerHTML).not.toContain('data-budget-row="cat_alimentacao"');
+  });
+
+  it('aberta antes do login (F5 em #/orcamentos) comeca a escutar quando o usuario entra', () => {
+    const fake = fakeWindow();
+    fake.view.classList.contains = () => false;
+    const service = fakeService();
+    let uid = '';
+    installBudgetsUi(fake.target, { getService: () => service, getUid: () => uid });
+    fake.target.renderOrcamentos();
+    expect(service.subscribeBudgets).not.toHaveBeenCalled();
+    uid = 'alice';
+    fake.emitWindow('authStateChanged');
+    expect(service.subscribeBudgets).toHaveBeenCalledWith('alice', expect.any(Function), expect.any(Function));
+    service.emit(budgets);
+    expect(fake.view.innerHTML).toContain('data-budget-row="cat_alimentacao"');
   });
 
   it('botao Ver detalhes abre a janela e o X fecha', () => {
