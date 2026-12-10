@@ -353,8 +353,18 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
     expect(prepared.body.itens).toBe(12);
     expect(prepared.body.resposta_usuario).toContain('• Vence el 10/12/2026');
     await call('acoes/confirmar', {});
-    const active = (await store.listFinanceRecords(UID)).filter((record) => record.type === 'saida' && record.archived !== true);
-    expect(active).toHaveLength(0);
+    const active = async () => (await store.listFinanceRecords(UID)).filter((record) => record.type === 'saida' && record.archived !== true);
+    expect(await active()).toHaveLength(0);
+
+    // Depois de desfeita, a mesma fatura pode ser importada de novo (sem esbarrar nos arquivados).
+    const again = await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    expect(again.status).toBe(200);
+    expect(again.body.itens).toBe(5);
+    expect(again.body.resposta_usuario).toContain('📅 Cuotas futuras: 7 cuotas');
+    await call('acoes/confirmar', {});
+    expect(await active()).toHaveLength(12);
+    // E enquanto essa nova importacao esta ativa, reenviar continua bloqueado.
+    expect((await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA })).status).toBe(409);
   });
 
   it('desfazer_fatura arquiva so a ultima importacao, depois do sim', async () => {

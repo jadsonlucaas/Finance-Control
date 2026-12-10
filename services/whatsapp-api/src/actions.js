@@ -8,7 +8,7 @@ import { installmentConfirmation, registrationConfirmation } from './confirmatio
 import { addMonthsClamped, createInstallmentSeries } from '../../../src/domain/installmentSeries.js';
 import { toPublicRecord } from './queries.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
-import { buildInvoiceRecords, invoiceAlreadyImported, invoiceConfirmation, invoiceKey, invoiceSummary, lastInvoiceImport, matchExistingRecords, normalizeInvoice, planInstallments, nothingToUndo, undoInvoiceConfirmation, undoInvoiceSummary } from './invoiceImport.js';
+import { buildInvoiceRecords, invoiceAlreadyImported, invoiceConfirmation, invoiceKey, invoiceKeyGeneration, invoiceSummary, lastInvoiceImport, matchExistingRecords, normalizeInvoice, planInstallments, nothingToUndo, undoInvoiceConfirmation, undoInvoiceSummary } from './invoiceImport.js';
 import { autoExpenseCategory, autoPaymentMethod, buildPaymentMethods, buildReferenceCatalog, canonicalPaymentMethod, resolveExpenseCategory } from './references.js';
 
 export const PENDING_ACTION_TTL_MS = 10 * 60 * 1000;
@@ -350,7 +350,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     } else if (acao === 'importar_fatura') {
       // Fatura lida pelo n8n: varios lancamentos (ou um so com o total), gravados so apos o "sim".
       const invoice = normalizeInvoice(dados);
-      const key = invoiceKey(uid, invoice);
+      const baseKey = invoiceKey(uid, invoice);
       const lookups = await loadLookups(uid);
       const allRecords = buildInvoiceRecords(invoice, {
         lookups,
@@ -361,10 +361,22 @@ export function createActionService({ store, now = () => new Date(), newId = () 
         assertValidRecord(clean);
         return clean;
       });
-      const allIds = allRecords.map((_, index) => `fatura_${key}_${invoice.modo === 'total' ? 't' : index + 1}`);
-      // Mesma fatura mandada de novo: nao duplica.
-      const knownIds = new Set(lookups.records.map((record) => record.id));
-      if (allIds.some((id) => knownIds.has(id)) || await store.getRecord(uid, allIds[0])) throw invoiceAlreadyImported(prefs.locale);
+      // Mesma fatura mandada de novo: nao duplica. Se a importacao anterior foi desfeita (lancamentos
+      // arquivados), a fatura pode entrar de novo com outra chave.
+      const known = new Map(lookups.records.map((record) => [record.id, record]));
+      const idsFor = (candidate) => allRecords.map((_, index) => `fatura_${candidate}_${invoice.modo === 'total' ? 't' : index + 1}`);
+      let key = baseKey;
+      for (let generation = 1; ; generation += 1) {
+        const ids = idsFor(key);
+        const found = ids.map((id) => known.get(id)).filter(Boolean);
+        const first = found.length ? null : await store.getRecord(uid, ids[0]);
+        const existing = first ? [first] : found;
+        if (!existing.length) break;
+        if (existing.some((record) => record.archived !== true)) throw invoiceAlreadyImported(prefs.locale);
+        if (generation > 20) throw invoiceAlreadyImported(prefs.locale);
+        key = invoiceKeyGeneration(baseKey, generation);
+      }
+      const allIds = idsFor(key);
       // Compras que o usuario ja lancou enquanto gastava ficam de fora (so no modo itens).
       const matches = matchExistingRecords(invoice, lookups.records);
       const keep = (_, index) => invoice.modo === 'total' || !matches.matched.has(index);
