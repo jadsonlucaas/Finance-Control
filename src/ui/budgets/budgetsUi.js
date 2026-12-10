@@ -163,7 +163,7 @@ function rowActions(id, pendingDelete) {
     </div>`;
 }
 
-function totalCard(status, pendingDelete) {
+function totalCard(status, pendingDelete, details = {}) {
   if (!status.total) {
     return `
       <div class="bg-surface rounded-xl p-4 border border-surfaceLight">
@@ -182,14 +182,15 @@ function totalCard(status, pendingDelete) {
           <p class="text-lg font-bold mt-1">${money(line.usado)} <span class="text-sm font-normal text-textSecondary">de ${money(line.limite)}</span></p>
           <p class="text-xs mt-1">${availableText(line)}</p>
         </div>
-        ${rowActions('total', pendingDelete)}
+        ${rowActions('total', pendingDelete, Boolean(details.total))}
       </div>
       ${progressBar(line)}
       ${breakdown(line)}
+      ${detailList('total', details.total)}
     </div>`;
 }
 
-function categoryRow(line, pendingDelete) {
+function categoryRow(line, pendingDelete, details = {}) {
   return `
     <li class="rounded-xl border border-surfaceLight bg-surfaceLight/30 p-3" data-budget-row="${escapeHtml(line.id)}">
       <div class="flex items-start justify-between gap-3 flex-wrap">
@@ -198,10 +199,11 @@ function categoryRow(line, pendingDelete) {
           <p class="text-sm mt-1">${money(line.usado)} <span class="text-xs text-textSecondary">de ${money(line.limite)}</span></p>
           <p class="text-xs mt-1">${availableText(line)}</p>
         </div>
-        ${rowActions(line.id, pendingDelete)}
+        ${rowActions(line.id, pendingDelete, Boolean(details[line.id]))}
       </div>
       ${progressBar(line)}
       ${breakdown(line)}
+      ${detailList(line.id, details[line.id])}
     </li>`;
 }
 
@@ -274,7 +276,7 @@ export function renderBudgetsView(state = {}) {
       budgetLineRecords(state.records || [], state.budgets || [], competence, state.detailId))
     : '';
   const rows = status.categorias.length
-    ? `<ul class="space-y-2">${status.categorias.map((line) => categoryRow(line, state.pendingDelete)).join('')}</ul>`
+    ? `<ul class="space-y-2">${status.categorias.map((line) => categoryRow(line, state.pendingDelete, details)).join('')}</ul>`
     : `<p class="text-xs text-textSecondary text-center py-6">Nenhum limite por categoria neste mês. Escolha uma categoria acima para começar.</p>`;
   const uncovered = status.categorias.length && (status.sem_orcamento.realizado + status.sem_orcamento.comprometido) > 0
     ? `<p class="text-xs text-textSecondary mt-3">Gastos em categorias sem limite: <span class="font-semibold text-textPrimary">${money(status.sem_orcamento.realizado + status.sem_orcamento.comprometido)}</span></p>`
@@ -282,7 +284,7 @@ export function renderBudgetsView(state = {}) {
 
   return `${header}
     <div class="space-y-4">
-      ${totalCard(status, state.pendingDelete)}
+      ${totalCard(status, state.pendingDelete, details)}
       ${formCard({ competence, categories: state.categories || [], form: state.form || {}, saving: state.saving, message: state.message })}
       <div class="bg-surface rounded-xl p-4 border border-surfaceLight">
         <h3 class="font-semibold text-sm mb-3">Limites por categoria</h3>
