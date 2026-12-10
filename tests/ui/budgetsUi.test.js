@@ -33,26 +33,26 @@ describe('tela de orcamentos: render', () => {
     expect(html).toMatch(/data-i18n-skip>Alimentação</);
   });
 
-  it('Ver detalhes lista os lancamentos da categoria, do maior para o menor', () => {
+  it('Ver detalhes abre uma janela com os lancamentos da categoria, do maior para o menor', () => {
     const detailed = [
       ...records,
       { type: 'saida', status: 'Em aberto', amount: 90, category_name: 'Alimentação', competence: '2026-11', description: 'Mercado <b>', occurred_date: '2026-11-20' },
       { type: 'saida', status: 'Pago', amount: 999, category_name: 'Alimentação', competence: '2026-11', archived: true, description: 'Arquivado' }
     ];
     const closed = renderBudgetsView({ competence: '2026-11', records: detailed, budgets, categories: [], form: {} });
-    expect(closed).toContain('data-budget-detail="cat_alimentacao" aria-expanded="false"');
-    expect(closed).not.toContain('id="budget-detail-cat_alimentacao"');
+    expect(closed).toContain('data-budget-detail="cat_alimentacao" aria-haspopup="dialog"');
+    expect(closed).not.toContain('budget-detail-modal');
 
-    const open = renderBudgetsView({ competence: '2026-11', records: detailed, budgets, categories: [], form: {}, expanded: new Set(['cat_alimentacao']) });
-    expect(open).toContain('aria-expanded="true"');
-    expect(open).toContain('Ocultar detalhes');
-    const list = open.slice(open.indexOf('id="budget-detail-cat_alimentacao"'));
-    const amounts = [...list.slice(0, list.indexOf('</ul>')).matchAll(/font-semibold shrink-0">([^<]+)</g)].map((m) => m[1]);
+    const open = renderBudgetsView({ competence: '2026-11', records: detailed, budgets, categories: [], form: {}, detailId: 'cat_alimentacao' });
+    const modal = open.slice(open.indexOf('id="budget-detail-modal"'));
+    expect(modal).toContain('role="dialog" aria-modal="true"');
+    expect(modal).toContain('data-close-modal');
+    const amounts = [...modal.matchAll(/font-semibold shrink-0">([^<]+)</g)].map((m) => m[1]);
     expect(amounts).toHaveLength(3);
-    expect(list).toContain('Mercado &lt;b&gt;');
-    expect(list).toContain('20/11/2026');
-    expect(list).not.toContain('Arquivado');
-    expect(list.indexOf('A pagar')).toBeGreaterThan(-1);
+    expect(modal).toContain('Mercado &lt;b&gt;');
+    expect(modal).toContain('20/11/2026');
+    expect(modal).not.toContain('Arquivado');
+    expect(modal).toContain('A pagar');
     expect(ES_ES.messages['Ver detalhes']).toBe('Ver detalle');
   });
 
@@ -132,14 +132,14 @@ describe('tela de orcamentos: interacao', () => {
     expect(view.innerHTML).not.toContain('data-budget-row="cat_alimentacao"');
   });
 
-  it('botao Ver detalhes abre e fecha a lista da linha', () => {
+  it('botao Ver detalhes abre a janela e o X fecha', () => {
     const { target, view, service, click } = setup();
     target.renderOrcamentos();
     service.emit(budgets);
     click({ 'data-budget-detail': 'cat_alimentacao' });
-    expect(view.innerHTML).toContain('id="budget-detail-cat_alimentacao"');
-    click({ 'data-budget-detail': 'cat_alimentacao' });
-    expect(view.innerHTML).not.toContain('id="budget-detail-cat_alimentacao"');
+    expect(view.innerHTML).toContain('id="budget-detail-modal"');
+    click({ 'data-budget-detail-close': '' });
+    expect(view.innerHTML).not.toContain('id="budget-detail-modal"');
   });
 
   it('salva limite do mes escolhido aceitando "1.234,56"', async () => {

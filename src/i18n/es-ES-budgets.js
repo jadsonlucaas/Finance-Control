@@ -45,7 +45,6 @@ export const BUDGET_MESSAGES = Object.freeze({
   'Verifique sua conexão e tente de novo.': 'Comprueba tu conexión e inténtalo de nuevo.',
   'Tentar de novo': 'Reintentar',
   'Ver detalhes': 'Ver detalle',
-  'Ocultar detalhes': 'Ocultar detalle',
   'Lançamentos do mês, do maior para o menor:': 'Movimientos del mes, del mayor al menor:',
   'Nenhum lançamento nesta categoria neste mês.': 'No hay movimientos en esta categoría este mes.',
   'Nao foi possivel carregar Orcamentos. Tente novamente.': 'No se pudieron cargar los presupuestos. Inténtalo de nuevo.'
