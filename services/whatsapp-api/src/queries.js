@@ -107,6 +107,7 @@ export function toPublicRecord(record) {
     vencimento: record.due_date || '',
     data: record.occurred_date || '',
     pago_em: record.paid_at || '',
+    cadastrado_em: record.created_at || '',
     pessoa: record.person || '',
     forma_pagamento: record.payment_method || '',
     parcela: Number(record.total_installments || 0) > 1
@@ -243,11 +244,25 @@ export function parseListFilters(body = {}, now, timeZone = DEFAULT_TIME_ZONE) {
   const limit = body.limite === undefined ? DEFAULT_LIST_LIMIT : Number(body.limite);
   if (!Number.isInteger(limit) || limit < 1) throw badRequest('INVALID_LIMIT', 'Limite deve ser inteiro positivo.');
   filters.limit = Math.min(limit, MAX_LIST_LIMIT);
+  // "ultimo lancamento" = o cadastrado por ultimo. Com competencia, a lista do mes segue o vencimento.
+  const order = normalizeText(body.ordem || '');
+  if (order && !['cadastro', 'vencimento'].includes(order)) throw badRequest('INVALID_ORDER', 'Ordem deve ser cadastro ou vencimento.');
+  filters.order = order || (filters.competencia ? 'vencimento' : 'cadastro');
   return filters;
 }
 
 function sortKey(record) {
   return String(record.due_date || record.occurred_date || record.competence || '');
+}
+
+function createdKey(record) {
+  return String(record.created_at || record.updated_at || '');
+}
+
+function compareRecords(order) {
+  if (order !== 'cadastro') return (a, b) => sortKey(b).localeCompare(sortKey(a));
+  // Mais recente no cadastro primeiro; empate (lote de parcelas/fatura) -> vencimento mais proximo.
+  return (a, b) => createdKey(b).localeCompare(createdKey(a)) || sortKey(a).localeCompare(sortKey(b));
 }
 
 export function buildLancamentos(records, filters) {
@@ -281,7 +296,7 @@ export function buildLancamentos(records, filters) {
   if (filters.formaPagamento) {
     list = list.filter((record) => normalizeText(record.payment_method).includes(filters.formaPagamento));
   }
-  const sorted = [...list].sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
+  const sorted = [...list].sort(compareRecords(filters.order));
   const items = sorted.slice(0, filters.limit).map(toPublicRecord);
   const total = sum(list, recordAmount);
   return {
@@ -291,7 +306,8 @@ export function buildLancamentos(records, filters) {
       status: filters.status || '',
       categoria: filters.categoria || '',
       busca: filters.busca || '',
-      forma_pagamento: filters.formaPagamento || ''
+      forma_pagamento: filters.formaPagamento || '',
+      ordem: filters.order || 'vencimento'
     },
     quantidade_encontrada: list.length,
     quantidade_retornada: items.length,

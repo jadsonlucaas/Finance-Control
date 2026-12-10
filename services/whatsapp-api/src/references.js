@@ -205,22 +205,22 @@ export function canonicalPaymentMethod(paymentMethods, value) {
 const CATEGORY_KEYWORDS = Object.freeze([
   ['Reserva de emergência', ['reserva', 'resguard', 'guardei', 'guardado', 'guardar', 'guarde', 'poupanca', 'poupei', 'ahorr', 'emergencia']],
   ['Investimentos', ['investi', 'inverti', 'inversion', 'acoes', 'acciones', 'cripto', 'bitcoin', 'tesouro', 'cdb', 'fondo']],
-  ['Alimentação', ['mercado', 'supermercado', 'super', 'cafe', 'almoco', 'janta', 'jantar', 'restaurante', 'lanche', 'comida',
+  ['Alimentação', ['alimentac', 'alimento', 'mercado', 'supermercado', 'super', 'cafe', 'almoco', 'janta', 'jantar', 'restaurante', 'lanche', 'comida',
     'ifood', 'padaria', 'pao', 'cena', 'desayuno', 'almuerzo', 'pizza', 'bar', 'cerveja', 'cerveza', 'panaderia', 'acougue',
     'feira', 'hamburguer', 'sushi', 'merienda', 'tapas', 'mercadona', 'carrefour', 'lidl', 'burger', 'lanchonete',
     'restaurant', 'churrascaria', 'pizzaria', 'acai', 'sorveteria', 'atacadao', 'assai', 'supermercados', 'hortifruti',
     'mcdonalds', 'bk', 'subway', 'confeitaria', 'cafeteria', 'emporio', 'mercearia']],
-  ['Transporte', ['uber', 'taxi', 'cabify', 'gasolina', 'combustivel', 'combustible', 'onibus', 'autobus', 'metro', 'bus',
+  ['Transporte', ['transport', 'uber', 'taxi', 'cabify', 'gasolina', 'combustivel', 'combustible', 'onibus', 'autobus', 'metro', 'bus',
     'estacionamento', 'parking', 'aparcamiento', 'peaje', 'pedagio', 'tren', 'renfe', 'passagem', 'billete', 'bolt',
     'posto', 'combustiveis', 'shell', 'ipiranga', 'petrobras', 'gasolinera', 'repsol', 'cepsa', 'autopista', '99app', 'sem parar']],
-  ['Habitação', ['aluguel', 'alquiler', 'luz', 'agua', 'internet', 'condominio', 'gas', 'energia', 'comunidad', 'hipoteca', 'iptu', 'ibi']],
-  ['Assinaturas', ['netflix', 'spotify', 'assinatura', 'suscripcion', 'prime', 'youtube', 'icloud', 'disney', 'hbo', 'max', 'chatgpt', 'cloud', 'apple', 'melimais', 'dropbox', 'microsoft', 'adobe']],
-  ['Lazer', ['cinema', 'cine', 'show', 'concierto', 'viagem', 'viaje', 'passeio', 'juego', 'jogo', 'teatro', 'museu', 'museo', 'fiesta', 'festa']],
-  ['Vestuário', ['roupa', 'ropa', 'sapato', 'zapato', 'tenis', 'camisa', 'camiseta', 'zara', 'calca', 'pantalon', 'vestido']],
+  ['Habitação', ['habitac', 'vivienda', 'moradia', 'aluguel', 'alquiler', 'luz', 'agua', 'internet', 'condominio', 'gas', 'energia', 'comunidad', 'hipoteca', 'iptu', 'ibi']],
+  ['Assinaturas', ['assinatur', 'netflix', 'spotify', 'assinatura', 'suscripcion', 'prime', 'youtube', 'icloud', 'disney', 'hbo', 'max', 'chatgpt', 'cloud', 'apple', 'melimais', 'dropbox', 'microsoft', 'adobe']],
+  ['Lazer', ['lazer', 'ocio', 'cinema', 'cine', 'show', 'concierto', 'viagem', 'viaje', 'passeio', 'juego', 'jogo', 'teatro', 'museu', 'museo', 'fiesta', 'festa']],
+  ['Vestuário', ['vestuar', 'roupa', 'ropa', 'sapato', 'zapato', 'tenis', 'camisa', 'camiseta', 'zara', 'calca', 'pantalon', 'vestido']],
   ['Cuidados pessoais', ['farmacia', 'remedio', 'medicamento', 'salao', 'peluqueria', 'barbeiro', 'barberia', 'academia',
     'gimnasio', 'gym', 'cabelo', 'pelo', 'dentista', 'medico', 'consulta', 'drogaria', 'drogasil', 'raia', 'pague menos',
     'clinica', 'laboratorio', 'otica', 'perfumaria', 'boticario', 'natura']],
-  ['Educação', ['curso', 'escola', 'colegio', 'faculdade', 'universidad', 'livro', 'libro', 'mensalidade', 'matricula']]
+  ['Educação', ['educac', 'curso', 'escola', 'colegio', 'faculdade', 'universidad', 'livro', 'libro', 'mensalidade', 'matricula']]
 ]);
 const FALLBACK_CATEGORY = 'Outros';
 const PAYMENT_STOPWORDS = new Set(['cartao', 'tarjeta', 'credito', 'debito', 'de', 'do', 'da', 'del', 'bank', 'banco', 'conta', 'cuenta']);
@@ -252,7 +252,10 @@ export function autoExpenseCategory(catalog, { descricao = '', categoria = '', m
   }
   const macroName = normalizeKey(macro) ? catalog.macros.find((item) => sameOption(item, macro)) || '' : '';
   const guess = keywordCategory(`${categoria} ${descricao}`);
+  // Categoria citada que existe no cadastro (ex.: em mais de uma macro) vale mais que o palpite.
+  const named = [categoria, descricao].map((text) => normalizeKey(text) && findCategory(catalog, text, macroName)).find(Boolean);
   const candidates = [
+    named,
     guess && findCategory(catalog, guess, macroName),
     findCategory(catalog, FALLBACK_CATEGORY, macroName),
     macroName && catalog.categorias.find((item) => normalizeKey(item.macro) === normalizeKey(macroName)),
