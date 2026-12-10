@@ -59,6 +59,8 @@ describe('whatsapp-api: fatura de cartao', () => {
     expect(resumo).toContain('🧾 *Factura Nubank* · vence el 10/12/2026');
     expect(resumo).toContain('4 compras');
     expect(resumo).toContain('• Cuotas: 1 compra a plazos');
+    expect(resumo).toContain('📅 Cuotas futuras: 7 cuotas de 1 compra a plazos, R$ 1.750,00, hasta 07/2027');
+    expect(resumo).toContain('y *7 cuotas futuras* (R$ 1.750,00, hasta 07/2027)');
     expect(resumo).toContain('Intereses/comisiones');
     expect(resumo).toContain('Créditos/devoluciones');
     expect(resumo).toMatch(/¿Confirmas\? \(sí\/no\)$/);
@@ -68,12 +70,21 @@ describe('whatsapp-api: fatura de cartao', () => {
     const confirmed = await call('acoes/confirmar', {});
     expect(confirmed.status).toBe(200);
     expect(confirmed.body.resposta_usuario).toContain('5 movimientos apuntados de la factura Nubank');
-    const saved = await records();
+    expect(confirmed.body.resposta_usuario).toContain('📅 7 cuotas futuras apuntadas hasta 07/2027');
+    const all = await records();
+    expect(all).toHaveLength(12);
+    all.forEach((record) => expect(validateFinanceRecord(record).isValid).toBe(true));
+    const saved = all.filter((record) => record.due_date === '2026-12-10');
     expect(saved).toHaveLength(5);
     saved.forEach((record) => {
-      expect(validateFinanceRecord(record).isValid).toBe(true);
       expect(record).toMatchObject({ due_date: '2026-12-10', competence: '2026-12', status: 'Em aberto', payment_method: 'Cartão Nubank' });
     });
+    // Parcelas 3/10 (nesta fatura) a 10/10, uma por mes, na mesma serie (tela Parcelamentos).
+    const series = all.filter((record) => record.is_installment).sort((a, b) => a.installment_no - b.installment_no);
+    expect(series.map((record) => record.installment_no)).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(new Set(series.map((record) => record.parent_id)).size).toBe(1);
+    expect(series.map((record) => record.due_date)).toEqual(['2026-12-10', '2027-01-10', '2027-02-10', '2027-03-10', '2027-04-10', '2027-05-10', '2027-06-10', '2027-07-10']);
+    expect(series[7]).toMatchObject({ description: 'Loja de Moveis (10/10)', competence: '2027-07', amount: 250, total_installments: 10, purchase_name: 'Loja de Moveis' });
     const byDescription = Object.fromEntries(saved.map((record) => [record.description, record]));
     expect(byDescription['Loja de Moveis (3/10)'].amount).toBe(250);
     expect(byDescription['IFOOD *RESTAURANTE'].category_name).toBe('Alimentação');
@@ -88,7 +99,39 @@ describe('whatsapp-api: fatura de cartao', () => {
     const again = await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
     expect(again.status).toBe(409);
     expect(again.body.erro.codigo).toBe('INVOICE_ALREADY_IMPORTED');
-    expect(await records()).toHaveLength(5);
+    expect(await records()).toHaveLength(12);
+  });
+
+  it('a fatura do mes seguinte reconhece a parcela ja lancada e nao repete as futuras', async () => {
+    const { call, records } = setup({ phone: PHONE_BR });
+    await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    await call('acoes/confirmar', {});
+    const before = (await records()).length;
+    const next = { cartao: 'Nubank', vencimento: '2027-01-10', itens: [
+      { descricao: 'Loja de Moveis', valor: 250, data: '2026-11-08', parcela: '4/10' },
+      { descricao: 'Padaria', valor: 12, data: '2026-12-20' }
+    ] };
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados: next });
+    expect(prepared.body.itens).toBe(1);
+    expect(prepared.body.resposta_usuario).toContain('🔁 6 parcelas futuras já estavam no app');
+    expect(prepared.body.resposta_usuario).not.toContain('📅');
+    await call('acoes/confirmar', {});
+    const added = (await records()).slice(before).map((record) => record.description);
+    expect(added).toEqual(['Padaria']);
+  });
+
+  it('parcela lancada a mao so no mes: lanca as futuras que faltam', async () => {
+    const { call, records } = setup({ phone: PHONE_BR });
+    await call('acoes/preparar', { acao: 'registrar_despesa', dados: { descricao: 'Colchao', valor: 287, data: '2026-11-13' } });
+    await call('acoes/confirmar', {});
+    const dados = { cartao: 'Nubank', vencimento: '2026-12-10', itens: [{ descricao: 'BRANDAO COLCHOES', valor: 287, data: '2026-11-13', parcela: '20/21' }] };
+    const prepared = await call('acoes/preparar', { acao: 'importar_fatura', dados });
+    expect(prepared.body.status).toBe('aguardando_confirmacao');
+    expect(prepared.body.resposta_usuario).toContain('Lanço só as *1 parcela futura* (R$ 287,00, até 01/2027)');
+    await call('acoes/confirmar', {});
+    const saved = await records();
+    expect(saved).toHaveLength(2);
+    expect(saved[1]).toMatchObject({ description: 'BRANDAO COLCHOES (21/21)', due_date: '2027-01-10', installment_no: 21 });
   });
 
   it('modo total grava um unico lancamento, em portugues para +55', async () => {
@@ -151,6 +194,7 @@ describe('whatsapp-api: fatura nao duplica o que ja foi lancado', () => {
     expect(prepared.body.ja_lancadas).toBe(3);
     expect(prepared.body.resposta_usuario).toContain('Já lançadas no app (não vou duplicar): 3 compras');
     expect(prepared.body.resposta_usuario).toContain('Lanço *2 lançamentos novos*');
+    expect(prepared.body.resposta_usuario).toContain('🔁 7 parcelas futuras já estavam no app');
     expect(prepared.body.resposta_usuario.length).toBeLessThanOrEqual(1000);
 
     const confirmed = await call('acoes/confirmar', {});
@@ -198,7 +242,7 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
     expect(prepared.body.resposta_usuario).not.toContain('Créditos');
     expect(prepared.body.resposta_usuario).not.toContain('não bate');
     await call('acoes/confirmar', {});
-    const added = Object.fromEntries((await records()).slice(before).map((record) => [record.description, record.category_name]));
+    const added = Object.fromEntries((await records()).slice(before).filter((record) => record.due_date === '2026-12-01').map((record) => [record.description, record.category_name]));
     expect(added).toEqual({
       'GERALDS BURGER LTDA': 'Lazer',
       'UBER *TRIP HELP.UBER.COM': 'Transporte',
@@ -301,6 +345,18 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
     expect(named.charges[0].descricao).toBe('Pix/saque no crédito (juros/IOF)');
   });
 
+  it('desfazer_fatura tambem arquiva as parcelas futuras lancadas pela fatura', async () => {
+    const { call, store } = setup();
+    await call('acoes/preparar', { acao: 'importar_fatura', dados: FATURA });
+    await call('acoes/confirmar', {});
+    const prepared = await call('acoes/preparar', { acao: 'desfazer_fatura', dados: {} });
+    expect(prepared.body.itens).toBe(12);
+    expect(prepared.body.resposta_usuario).toContain('• Vence el 10/12/2026');
+    await call('acoes/confirmar', {});
+    const active = (await store.listFinanceRecords(UID)).filter((record) => record.type === 'saida' && record.archived !== true);
+    expect(active).toHaveLength(0);
+  });
+
   it('desfazer_fatura arquiva so a ultima importacao, depois do sim', async () => {
     let current = new Date('2026-12-01T12:00:00Z');
     const { call, store } = setup({ clock: () => current });
@@ -313,19 +369,19 @@ describe('whatsapp-api: fatura - categorias e linhas', () => {
     current = new Date('2026-12-01T12:05:00Z');
     await call('acoes/preparar', { acao: 'importar_fatura', dados: second });
     await call('acoes/confirmar', {});
-    expect(await active()).toHaveLength(7);
+    expect(await active()).toHaveLength(14);
 
     const prepared = await call('acoes/preparar', { acao: 'desfazer_fatura', dados: {} });
     expect(prepared.body.status).toBe('aguardando_confirmacao');
     expect(prepared.body.itens).toBe(2);
     expect(prepared.body.resposta_usuario).toContain('↩️ *Deshacer la última importación de factura*');
-    expect(await active()).toHaveLength(7);
+    expect(await active()).toHaveLength(14);
 
     const done = await call('acoes/confirmar', {});
     expect(done.status).toBe(200);
     expect(done.body.resposta_usuario).toContain('2 movimientos archivados');
     const left = await active();
-    expect(left).toHaveLength(5);
+    expect(left).toHaveLength(12);
     expect(left.some((record) => record.due_date === '2026-12-15')).toBe(false);
   });
 });

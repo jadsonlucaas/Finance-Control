@@ -8,7 +8,7 @@ import { installmentConfirmation, registrationConfirmation } from './confirmatio
 import { addMonthsClamped, createInstallmentSeries } from '../../../src/domain/installmentSeries.js';
 import { toPublicRecord } from './queries.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
-import { buildInvoiceRecords, invoiceAlreadyImported, invoiceConfirmation, invoiceKey, invoiceSummary, lastInvoiceImport, matchExistingRecords, normalizeInvoice, nothingToUndo, undoInvoiceConfirmation, undoInvoiceSummary } from './invoiceImport.js';
+import { buildInvoiceRecords, invoiceAlreadyImported, invoiceConfirmation, invoiceKey, invoiceSummary, lastInvoiceImport, matchExistingRecords, normalizeInvoice, planInstallments, nothingToUndo, undoInvoiceConfirmation, undoInvoiceSummary } from './invoiceImport.js';
 import { autoExpenseCategory, autoPaymentMethod, buildPaymentMethods, buildReferenceCatalog, canonicalPaymentMethod, resolveExpenseCategory } from './references.js';
 
 export const PENDING_ACTION_TTL_MS = 10 * 60 * 1000;
@@ -368,21 +368,26 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       // Compras que o usuario ja lancou enquanto gastava ficam de fora (so no modo itens).
       const matches = matchExistingRecords(invoice, lookups.records);
       const keep = (_, index) => invoice.modo === 'total' || !matches.matched.has(index);
+      // Compras parceladas: as parcelas seguintes ate a ultima (sem duplicar as que ja existem).
+      const invoiceInstallments = planInstallments(invoice, allRecords, { key, existing: lookups.records });
+      invoiceInstallments.futures.forEach((entry) => assertValidRecord(entry.data));
+      allRecords.filter((record) => record.is_installment).forEach((record) => assertValidRecord(record));
       const records = allRecords.filter(keep);
       const recordIds = allIds.filter(keep);
-      resumo = invoiceSummary(invoice, records, prefs.locale, { ...matches, currency: prefs.currency });
-      if (!records.length) {
+      resumo = invoiceSummary(invoice, records, prefs.locale, { ...matches, currency: prefs.currency, installments: invoiceInstallments });
+      if (!records.length && !invoiceInstallments.futures.length) {
         return { status: 'nada_a_lancar', acao, resumo, resposta_usuario: resumo, itens: 0, ja_lancadas: matches.matched.size };
       }
-      pending.records = records;
-      pending.record_ids = recordIds;
+      pending.records = [...records, ...invoiceInstallments.futures.map((entry) => entry.data)];
+      pending.record_ids = [...recordIds, ...invoiceInstallments.futures.map((entry) => entry.id)];
       pending.fatura = {
         modo: invoice.modo,
         cartao: invoice.cartao,
         vencimento: invoice.vencimento,
         quantidade: records.length,
         valor: Math.round(records.reduce((sum, record) => sum + record.amount, 0) * 100) / 100,
-        ja_lancadas: invoice.modo === 'total' ? 0 : matches.matched.size
+        ja_lancadas: invoice.modo === 'total' ? 0 : matches.matched.size,
+        ...(invoiceInstallments.futures.length ? { futuras: { quantidade: invoiceInstallments.futures.length, valor: invoiceInstallments.total, ate: invoiceInstallments.lastDue } } : {})
       };
     } else if (isInstallmentPurchase) {
       const series = buildInstallmentRecords(dados, today, nowIso, await loadLookups(uid), `p_whatsapp_${pending.id}`);

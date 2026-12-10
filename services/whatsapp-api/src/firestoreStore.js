@@ -541,12 +541,15 @@ export function createFirestoreStore(db) {
     // Parcelamento: todas as parcelas num lote so (tudo ou nada). Ids fixos: numa retomada
     // o lote ja gravado e reconhecido (already-exists) e nada e duplicado.
     async createRecords(uid, items) {
-      const batch = db.batch();
-      items.forEach(({ id, data }) => batch.create(records(uid).doc(id), { ...data, owner_uid: uid }));
-      try {
-        await batch.commit();
-      } catch (error) {
-        if (!(error?.code === 6 || error?.code === 'already-exists')) throw error;
+      // Lote do Firestore aceita ate 500 escritas: fatura com parcelas futuras pode passar disso.
+      for (let start = 0; start < items.length; start += 400) {
+        const batch = db.batch();
+        items.slice(start, start + 400).forEach(({ id, data }) => batch.create(records(uid).doc(id), { ...data, owner_uid: uid }));
+        try {
+          await batch.commit();
+        } catch (error) {
+          if (!(error?.code === 6 || error?.code === 'already-exists')) throw error;
+        }
       }
       return items.map((item) => item.id);
     },
