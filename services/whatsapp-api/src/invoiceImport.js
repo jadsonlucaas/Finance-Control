@@ -144,6 +144,11 @@ export function invoiceKey(uid, invoice) {
   return createHash('sha256').update(JSON.stringify([uid, invoice.vencimento, normalizeKey(invoice.cartao), lines])).digest('hex').slice(0, 20);
 }
 
+/** Chave de uma nova importacao da mesma fatura, depois de a anterior ser desfeita. */
+export function invoiceKeyGeneration(baseKey, generation) {
+  return createHash('sha256').update(`${baseKey}:${generation}`).digest('hex').slice(0, 20);
+}
+
 function paymentMethodFor(invoice, paymentMethods) {
   const wanted = invoice.forma_pagamento || (invoice.cartao ? `Cartão ${invoice.cartao}` : 'Cartão de crédito');
   // Reaproveita a forma ja usada pelo usuario que cita o cartao ("Nubank" -> "Cartao Nubank").
