@@ -4,7 +4,7 @@ import { summarizeFinanceRecord } from '../../../src/domain/audit/financeRecordA
 import { ApiError, badRequest } from './errors.js';
 import { DEFAULT_TIME_ZONE, isCompetence, isDate, todayIn } from './dates.js';
 import { formatMoney, parseAmount } from './money.js';
-import { installmentConfirmation, registrationConfirmation } from './confirmationText.js';
+import { actionConfirmation, actionQuestion, installmentConfirmation, registrationConfirmation } from './confirmationText.js';
 import { addMonthsClamped, createInstallmentSeries } from '../../../src/domain/installmentSeries.js';
 import { toPublicRecord } from './queries.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
@@ -414,6 +414,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       resumo = `Registrar ${describe(pending.record)}.`;
     } else {
       const record = await loadEditableRecord(store, uid, dados.lancamento_id);
+      pending.base_record = record;
       pending.record_id = record.id;
       pending.base_updated_at = record.updated_at || '';
       if (acao === 'marcar_pago') {
@@ -439,6 +440,10 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     }
 
     pending.resumo = resumo;
+    if (['marcar_pago', 'editar', 'excluir'].includes(acao)) {
+      pending.pergunta = actionQuestion(acao, toPublicRecord(pending.base_record), prefs.locale, pending.patch);
+      delete pending.base_record;
+    }
     pending.request_fingerprint = fingerprint({ acao, record: pending.record, records: pending.records, record_id: pending.record_id, patch: pending.patch, undo: pending.undo ? pending.undo.ids : undefined });
     // Uma acao pendente por vez: a nova substitui as anteriores, entao o "sim" do usuario
     // so pode confirmar o ultimo resumo que ele viu.
@@ -457,9 +462,12 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       resumo,
       ...(pending.fatura ? { resposta_usuario: resumo, itens: pending.fatura.quantidade, ja_lancadas: pending.fatura.ja_lancadas } : {}),
       ...(pending.undo ? { resposta_usuario: resumo, itens: pending.undo.quantidade } : {}),
+      ...(pending.pergunta ? { resposta_usuario: pending.pergunta } : {}),
       expira_em: pending.expires_at,
       // Cadastro e automatico (o usuario corrige depois, se quiser); pagar/editar/excluir pedem "sim".
-      instrucao: 'Mostre o resumo ao usuario e so chame confirmar apos um "sim" explicito.'
+      instrucao: pending.pergunta || pending.fatura || pending.undo
+        ? 'Envie ao usuario exatamente o texto de resposta_usuario (ja esta no idioma dele) e so chame confirmar apos um "sim" explicito.'
+        : 'Mostre o resumo ao usuario e so chame confirmar apos um "sim" explicito.'
     };
   }
 
@@ -609,6 +617,10 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       };
       result.resposta_usuario = installmentConfirmation(lancamento, result.parcelamento, prefs.locale);
     } else if (pending.record) result.resposta_usuario = registrationConfirmation(lancamento, prefs.locale);
+    else if (['marcar_pago', 'editar', 'excluir'].includes(pending.acao)) {
+      result.resposta_usuario = actionConfirmation(pending.acao, lancamento, prefs.locale);
+      result.instrucao = 'Responda ao usuario somente com o texto de resposta_usuario, sem acrescentar nada.';
+    }
     await store.completeReceipt(uid, receiptId, {
       status: 'completed',
       completed_at: now().toISOString(),

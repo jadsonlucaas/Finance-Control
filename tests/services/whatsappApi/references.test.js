@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { autoExpenseCategory, buildPaymentMethods, buildReferenceCatalog, resolveExpenseCategory } from '../../../services/whatsapp-api/src/references.js';
-import { buildLancamentos, parseListFilters } from '../../../services/whatsapp-api/src/queries.js';
+import { buildLancamentos, parseListFilters, toPublicRecord } from '../../../services/whatsapp-api/src/queries.js';
+import { actionConfirmation, actionQuestion } from '../../../services/whatsapp-api/src/confirmationText.js';
 
 describe('whatsapp-api: referencias de cadastro', () => {
   it('usa os padroes do app quando nao ha categorias e ignora arquivadas e duplicadas', () => {
@@ -65,5 +66,26 @@ describe('whatsapp-api: ultimo lancamento', () => {
     expect(result.lancamentos.map((item) => item.id)).toEqual(['novo', 'antigo']);
     expect(result.filtros.ordem).toBe('vencimento');
     expect(() => parseListFilters({ ordem: 'xyz' }, now)).toThrow();
+  });
+});
+
+describe('whatsapp-api: pagar/editar/excluir no idioma do usuario', () => {
+  const record = toPublicRecord({ id: 'n', type: 'saida', description: 'Comida', amount: 10000, category_name: 'Outros', macro_category: 'VARIAVEL', competence: '2026-12', occurred_date: '2026-12-10', status: 'Em aberto' });
+
+  it('conta em espanhol recebe tudo em espanhol, sem macro nem datas ISO', () => {
+    const question = actionQuestion('excluir', record, 'es-ES');
+    expect(question).toContain('¿Borro este gasto?');
+    expect(question).toContain('Otros');
+    expect(question).toContain('10/12/2026');
+    expect(question).toContain('pendiente');
+    expect(question).not.toMatch(/VARIAVEL|2026-12|Vou|despesa/);
+    expect(actionConfirmation('excluir', record, 'es-ES')).toMatch(/^🗑️ Borrado: \*Comida\*/);
+    expect(actionQuestion('marcar_pago', record, 'es-ES')).toContain('¿Marco como pagado este gasto?');
+    expect(actionQuestion('editar', record, 'es-ES', { amount: 50, category_name: 'Alimentação' })).toMatch(/• importe: .*50,00/);
+  });
+
+  it('conta em portugues recebe em portugues', () => {
+    expect(actionQuestion('excluir', record, 'pt-BR')).toContain('Excluo esta despesa?');
+    expect(actionConfirmation('marcar_pago', record, 'pt-BR')).toMatch(/^✅ Marcado como pago/);
   });
 });

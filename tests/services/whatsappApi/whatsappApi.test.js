@@ -232,8 +232,13 @@ describe('whatsapp-api: escrita com confirmacao', () => {
     await call('acoes/confirmar', { confirmation_id: edit.body.confirmation_id });
     expect(await store.getRecord(UID, 'r3')).toMatchObject({ amount: 500, category_name: 'Alimentação', macro_category: 'VARIAVEL' });
 
+    expect(edit.body.resposta_usuario).toContain('¿Cambio este gasto?');
+    expect(edit.body.resposta_usuario).toContain('• categoría: Alimentación');
+
     const del = await call('acoes/preparar', { acao: 'excluir', dados: { lancamento_id: 'r3' } });
-    await call('acoes/confirmar', { confirmation_id: del.body.confirmation_id });
+    expect(del.body.resposta_usuario).toMatch(/^¿Borro este gasto\?\n\*.+\* · /);
+    const done = await call('acoes/confirmar', { confirmation_id: del.body.confirmation_id });
+    expect(done.body.resposta_usuario).toMatch(/^🗑️ Borrado: /);
     const archived = await store.getRecord(UID, 'r3');
     expect(archived.archived).toBe(true);
     expect(archived.amount).toBe(500);
