@@ -11,6 +11,7 @@
  */
 import {
   BUDGET_SCOPES,
+  budgetLineRecords,
   buildBudgetStatus,
   isBudgetCompetence,
   normalizeBudgetAmount,
@@ -94,7 +95,42 @@ function breakdown(line) {
     </div>`;
 }
 
-function rowActions(id, pendingDelete) {
+function shortDate(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : '';
+}
+
+function detailButton(id, expanded) {
+  return `<button type="button" data-budget-detail="${escapeHtml(id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="budget-detail-${escapeHtml(id)}" class="${BUTTON} bg-surfaceLight text-textSecondary hover:text-textPrimary">${expanded ? 'Ocultar detalhes' : 'Ver detalhes'}</button>`;
+}
+
+/** Lista dos lancamentos que somam na linha (o que fez o limite estourar). */
+function detailList(id, items) {
+  if (!items) return '';
+  if (!items.length) {
+    return `<div id="budget-detail-${escapeHtml(id)}" class="mt-3 text-xs text-textSecondary">Nenhum lançamento nesta categoria neste mês.</div>`;
+  }
+  const rows = items.map((record) => {
+    const paid = record.status === 'Pago';
+    const date = shortDate(record.occurred_date || record.due_date);
+    const name = record.description || record.purchase_name || record.category_name || '';
+    return `
+      <li class="flex items-center justify-between gap-3 py-2">
+        <div class="min-w-0">
+          <p class="text-sm truncate" data-i18n-skip>${escapeHtml(name)}</p>
+          <p class="text-[11px] text-textSecondary"><span data-i18n-skip>${escapeHtml(date)}</span> · <span class="${paid ? 'text-success' : 'text-warn'}">${paid ? 'Pago' : 'A pagar'}</span></p>
+        </div>
+        <span class="text-sm font-semibold shrink-0">${money(Number(record.amount) || 0)}</span>
+      </li>`;
+  }).join('');
+  return `
+    <div id="budget-detail-${escapeHtml(id)}" class="mt-3 border-t border-surfaceLight pt-2">
+      <p class="text-[11px] text-textSecondary">Lançamentos do mês, do maior para o menor:</p>
+      <ul class="divide-y divide-surfaceLight">${rows}</ul>
+    </div>`;
+}
+
+function rowActions(id, pendingDelete, expanded = false) {
   if (pendingDelete === id) {
     return `
       <div class="flex gap-2">
@@ -103,13 +139,14 @@ function rowActions(id, pendingDelete) {
       </div>`;
   }
   return `
-    <div class="flex gap-2">
+    <div class="flex gap-2 flex-wrap">
+      ${detailButton(id, expanded)}
       <button type="button" data-budget-edit="${escapeHtml(id)}" class="${BUTTON} bg-surfaceLight text-textSecondary hover:text-textPrimary">Editar</button>
       <button type="button" data-budget-delete="${escapeHtml(id)}" class="${BUTTON} bg-surfaceLight text-textSecondary hover:text-danger">Remover</button>
     </div>`;
 }
 
-function totalCard(status, pendingDelete) {
+function totalCard(status, pendingDelete, details = {}) {
   if (!status.total) {
     return `
       <div class="bg-surface rounded-xl p-4 border border-surfaceLight">
@@ -128,14 +165,15 @@ function totalCard(status, pendingDelete) {
           <p class="text-lg font-bold mt-1">${money(line.usado)} <span class="text-sm font-normal text-textSecondary">de ${money(line.limite)}</span></p>
           <p class="text-xs mt-1">${availableText(line)}</p>
         </div>
-        ${rowActions('total', pendingDelete)}
+        ${rowActions('total', pendingDelete, Boolean(details.total))}
       </div>
       ${progressBar(line)}
       ${breakdown(line)}
+      ${detailList('total', details.total)}
     </div>`;
 }
 
-function categoryRow(line, pendingDelete) {
+function categoryRow(line, pendingDelete, details = {}) {
   return `
     <li class="rounded-xl border border-surfaceLight bg-surfaceLight/30 p-3" data-budget-row="${escapeHtml(line.id)}">
       <div class="flex items-start justify-between gap-3 flex-wrap">
@@ -144,10 +182,11 @@ function categoryRow(line, pendingDelete) {
           <p class="text-sm mt-1">${money(line.usado)} <span class="text-xs text-textSecondary">de ${money(line.limite)}</span></p>
           <p class="text-xs mt-1">${availableText(line)}</p>
         </div>
-        ${rowActions(line.id, pendingDelete)}
+        ${rowActions(line.id, pendingDelete, Boolean(details[line.id]))}
       </div>
       ${progressBar(line)}
       ${breakdown(line)}
+      ${detailList(line.id, details[line.id])}
     </li>`;
 }
 
@@ -211,8 +250,13 @@ export function renderBudgetsView(state = {}) {
   }
 
   const status = buildBudgetStatus(state.records || [], state.budgets || [], competence);
+  // Linhas abertas em "Ver detalhes": lancamentos que somam em cada uma.
+  const details = {};
+  (state.expanded ? [...state.expanded] : []).forEach((id) => {
+    details[id] = budgetLineRecords(state.records || [], state.budgets || [], competence, id);
+  });
   const rows = status.categorias.length
-    ? `<ul class="space-y-2">${status.categorias.map((line) => categoryRow(line, state.pendingDelete)).join('')}</ul>`
+    ? `<ul class="space-y-2">${status.categorias.map((line) => categoryRow(line, state.pendingDelete, details)).join('')}</ul>`
     : `<p class="text-xs text-textSecondary text-center py-6">Nenhum limite por categoria neste mês. Escolha uma categoria acima para começar.</p>`;
   const uncovered = status.categorias.length && (status.sem_orcamento.realizado + status.sem_orcamento.comprometido) > 0
     ? `<p class="text-xs text-textSecondary mt-3">Gastos em categorias sem limite: <span class="font-semibold text-textPrimary">${money(status.sem_orcamento.realizado + status.sem_orcamento.comprometido)}</span></p>`
@@ -220,7 +264,7 @@ export function renderBudgetsView(state = {}) {
 
   return `${header}
     <div class="space-y-4">
-      ${totalCard(status, state.pendingDelete)}
+      ${totalCard(status, state.pendingDelete, details)}
       ${formCard({ competence, categories: state.categories || [], form: state.form || {}, saving: state.saving, message: state.message })}
       <div class="bg-surface rounded-xl p-4 border border-surfaceLight">
         <h3 class="font-semibold text-sm mb-3">Limites por categoria</h3>
@@ -255,6 +299,7 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     saving: false,
     message: null,
     pendingDelete: '',
+    expanded: new Set(),
     form: { target: '', amount: '', editing: false }
   };
   let subscription = null;
@@ -395,9 +440,15 @@ export function installBudgetsUi(target = globalThis, options = {}) {
   });
 
   documentRef.addEventListener('click', (event) => {
-    const el = event.target?.closest?.('[data-budget-edit],[data-budget-delete],[data-budget-delete-confirm],[data-budget-delete-cancel],[data-budget-retry]');
+    const el = event.target?.closest?.('[data-budget-detail],[data-budget-edit],[data-budget-delete],[data-budget-delete-confirm],[data-budget-delete-cancel],[data-budget-retry]');
     if (!el) return;
-    if (el.hasAttribute('data-budget-retry')) {
+    if (el.hasAttribute('data-budget-detail')) {
+      const id = el.getAttribute('data-budget-detail');
+      if (state.expanded.has(id)) state.expanded.delete(id);
+      else state.expanded.add(id);
+      paint();
+      documentRef.querySelector?.(`[data-budget-detail="${id}"]`)?.focus?.();
+    } else if (el.hasAttribute('data-budget-retry')) {
       subscription = null;
       render();
     } else if (el.hasAttribute('data-budget-edit')) {
