@@ -100,15 +100,14 @@ function shortDate(iso) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : '';
 }
 
-function detailButton(id, expanded) {
-  return `<button type="button" data-budget-detail="${escapeHtml(id)}" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="budget-detail-${escapeHtml(id)}" class="${BUTTON} bg-surfaceLight text-textSecondary hover:text-textPrimary">${expanded ? 'Ocultar detalhes' : 'Ver detalhes'}</button>`;
+function detailButton(id) {
+  return `<button type="button" data-budget-detail="${escapeHtml(id)}" aria-haspopup="dialog" class="${BUTTON} bg-surfaceLight text-textSecondary hover:text-textPrimary">Ver detalhes</button>`;
 }
 
 /** Lista dos lancamentos que somam na linha (o que fez o limite estourar). */
-function detailList(id, items) {
-  if (!items) return '';
+function detailList(items) {
   if (!items.length) {
-    return `<div id="budget-detail-${escapeHtml(id)}" class="mt-3 text-xs text-textSecondary">Nenhum lançamento nesta categoria neste mês.</div>`;
+    return '<p class="text-xs text-textSecondary py-4 text-center">Nenhum lançamento nesta categoria neste mês.</p>';
   }
   const rows = items.map((record) => {
     const paid = record.status === 'Pago';
@@ -124,13 +123,31 @@ function detailList(id, items) {
       </li>`;
   }).join('');
   return `
-    <div id="budget-detail-${escapeHtml(id)}" class="mt-3 border-t border-surfaceLight pt-2">
-      <p class="text-[11px] text-textSecondary">Lançamentos do mês, do maior para o menor:</p>
-      <ul class="divide-y divide-surfaceLight">${rows}</ul>
+    <p class="text-[11px] text-textSecondary">Lançamentos do mês, do maior para o menor:</p>
+    <ul class="divide-y divide-surfaceLight">${rows}</ul>`;
+}
+
+/** Janela com os lancamentos de uma linha (total ou categoria). */
+function detailModal(line, title, items) {
+  if (!line) return '';
+  return `
+    <div id="budget-detail-modal" class="settings-panel-modal" data-budget-detail-backdrop>
+      <div class="settings-panel-dialog" role="dialog" aria-modal="true" aria-labelledby="budget-detail-title" aria-describedby="budget-detail-desc" style="max-width:32rem">
+        <div class="settings-panel-dialog-head">
+          <div class="min-w-0">
+            <h2 id="budget-detail-title" class="font-semibold truncate" data-i18n-skip>${escapeHtml(title)}</h2>
+            <p id="budget-detail-desc" class="text-xs mt-1">${money(line.usado)} <span class="text-textSecondary">de ${money(line.limite)}</span> · ${availableText(line)}</p>
+          </div>
+          <button type="button" data-close-modal data-budget-detail-close class="settings-panel-close" aria-label="Fechar">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+        <div class="settings-panel-dialog-body">${detailList(items)}</div>
+      </div>
     </div>`;
 }
 
-function rowActions(id, pendingDelete, expanded = false) {
+function rowActions(id, pendingDelete) {
   if (pendingDelete === id) {
     return `
       <div class="flex gap-2">
@@ -140,13 +157,13 @@ function rowActions(id, pendingDelete, expanded = false) {
   }
   return `
     <div class="flex gap-2 flex-wrap">
-      ${detailButton(id, expanded)}
+      ${detailButton(id)}
       <button type="button" data-budget-edit="${escapeHtml(id)}" class="${BUTTON} bg-surfaceLight text-textSecondary hover:text-textPrimary">Editar</button>
       <button type="button" data-budget-delete="${escapeHtml(id)}" class="${BUTTON} bg-surfaceLight text-textSecondary hover:text-danger">Remover</button>
     </div>`;
 }
 
-function totalCard(status, pendingDelete, details = {}) {
+function totalCard(status, pendingDelete) {
   if (!status.total) {
     return `
       <div class="bg-surface rounded-xl p-4 border border-surfaceLight">
@@ -165,15 +182,14 @@ function totalCard(status, pendingDelete, details = {}) {
           <p class="text-lg font-bold mt-1">${money(line.usado)} <span class="text-sm font-normal text-textSecondary">de ${money(line.limite)}</span></p>
           <p class="text-xs mt-1">${availableText(line)}</p>
         </div>
-        ${rowActions('total', pendingDelete, Boolean(details.total))}
+        ${rowActions('total', pendingDelete)}
       </div>
       ${progressBar(line)}
       ${breakdown(line)}
-      ${detailList('total', details.total)}
     </div>`;
 }
 
-function categoryRow(line, pendingDelete, details = {}) {
+function categoryRow(line, pendingDelete) {
   return `
     <li class="rounded-xl border border-surfaceLight bg-surfaceLight/30 p-3" data-budget-row="${escapeHtml(line.id)}">
       <div class="flex items-start justify-between gap-3 flex-wrap">
@@ -182,11 +198,10 @@ function categoryRow(line, pendingDelete, details = {}) {
           <p class="text-sm mt-1">${money(line.usado)} <span class="text-xs text-textSecondary">de ${money(line.limite)}</span></p>
           <p class="text-xs mt-1">${availableText(line)}</p>
         </div>
-        ${rowActions(line.id, pendingDelete, Boolean(details[line.id]))}
+        ${rowActions(line.id, pendingDelete)}
       </div>
       ${progressBar(line)}
       ${breakdown(line)}
-      ${detailList(line.id, details[line.id])}
     </li>`;
 }
 
@@ -250,13 +265,16 @@ export function renderBudgetsView(state = {}) {
   }
 
   const status = buildBudgetStatus(state.records || [], state.budgets || [], competence);
-  // Linhas abertas em "Ver detalhes": lancamentos que somam em cada uma.
-  const details = {};
-  (state.expanded ? [...state.expanded] : []).forEach((id) => {
-    details[id] = budgetLineRecords(state.records || [], state.budgets || [], competence, id);
-  });
+  // "Ver detalhes" aberto: janela com os lancamentos que somam na linha.
+  const detailLine = state.detailId
+    ? (state.detailId === 'total' ? status.total : status.categorias.find((line) => line.id === state.detailId))
+    : null;
+  const modal = detailLine
+    ? detailModal(detailLine, state.detailId === 'total' ? 'Orçamento total do mês' : detailLine.categoria,
+      budgetLineRecords(state.records || [], state.budgets || [], competence, state.detailId))
+    : '';
   const rows = status.categorias.length
-    ? `<ul class="space-y-2">${status.categorias.map((line) => categoryRow(line, state.pendingDelete, details)).join('')}</ul>`
+    ? `<ul class="space-y-2">${status.categorias.map((line) => categoryRow(line, state.pendingDelete)).join('')}</ul>`
     : `<p class="text-xs text-textSecondary text-center py-6">Nenhum limite por categoria neste mês. Escolha uma categoria acima para começar.</p>`;
   const uncovered = status.categorias.length && (status.sem_orcamento.realizado + status.sem_orcamento.comprometido) > 0
     ? `<p class="text-xs text-textSecondary mt-3">Gastos em categorias sem limite: <span class="font-semibold text-textPrimary">${money(status.sem_orcamento.realizado + status.sem_orcamento.comprometido)}</span></p>`
@@ -264,14 +282,15 @@ export function renderBudgetsView(state = {}) {
 
   return `${header}
     <div class="space-y-4">
-      ${totalCard(status, state.pendingDelete, details)}
+      ${totalCard(status, state.pendingDelete)}
       ${formCard({ competence, categories: state.categories || [], form: state.form || {}, saving: state.saving, message: state.message })}
       <div class="bg-surface rounded-xl p-4 border border-surfaceLight">
         <h3 class="font-semibold text-sm mb-3">Limites por categoria</h3>
         ${rows}
         ${uncovered}
       </div>
-    </div>`;
+    </div>
+    ${modal}`;
 }
 
 function errorText(error) {
@@ -299,7 +318,7 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     saving: false,
     message: null,
     pendingDelete: '',
-    expanded: new Set(),
+    detailId: '',
     form: { target: '', amount: '', editing: false }
   };
   let subscription = null;
@@ -408,6 +427,14 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     paint();
   }
 
+  function closeDetail() {
+    const id = state.detailId;
+    if (!id) return;
+    state.detailId = '';
+    paint();
+    documentRef.querySelector?.(`[data-budget-detail="${id}"]`)?.focus?.();
+  }
+
   function startEdit(id) {
     const status = buildBudgetStatus(getRecords(), state.budgets, state.competence);
     const line = id === 'total' ? status.total : status.categorias.find((item) => item.id === id);
@@ -436,18 +463,24 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     state.competence = value;
     state.message = null;
     state.pendingDelete = '';
+    state.detailId = '';
     paint();
   });
 
   documentRef.addEventListener('click', (event) => {
-    const el = event.target?.closest?.('[data-budget-detail],[data-budget-edit],[data-budget-delete],[data-budget-delete-confirm],[data-budget-delete-cancel],[data-budget-retry]');
+    // Clique fora da janela (no fundo escuro) fecha.
+    if (event.target?.hasAttribute?.('data-budget-detail-backdrop')) {
+      closeDetail();
+      return;
+    }
+    const el = event.target?.closest?.('[data-budget-detail],[data-budget-detail-close],[data-budget-edit],[data-budget-delete],[data-budget-delete-confirm],[data-budget-delete-cancel],[data-budget-retry]');
     if (!el) return;
-    if (el.hasAttribute('data-budget-detail')) {
-      const id = el.getAttribute('data-budget-detail');
-      if (state.expanded.has(id)) state.expanded.delete(id);
-      else state.expanded.add(id);
+    if (el.hasAttribute('data-budget-detail-close')) {
+      closeDetail();
+    } else if (el.hasAttribute('data-budget-detail')) {
+      state.detailId = el.getAttribute('data-budget-detail');
       paint();
-      documentRef.querySelector?.(`[data-budget-detail="${id}"]`)?.focus?.();
+      documentRef.querySelector?.('[data-budget-detail-close]')?.focus?.();
     } else if (el.hasAttribute('data-budget-retry')) {
       subscription = null;
       render();
