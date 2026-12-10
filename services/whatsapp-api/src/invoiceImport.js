@@ -4,6 +4,7 @@ import { isDate } from './dates.js';
 import { formatMoney, parseAmount } from './money.js';
 import { ES_CATEGORIES } from './confirmationText.js';
 import { autoExpenseCategory, canonicalPaymentMethod, normalizeKey } from './references.js';
+import { addMonthsClamped } from '../../../src/domain/installmentSeries.js';
 
 /**
  * Fatura de cartao de credito lida pelo WhatsApp (PDF ou foto).
@@ -27,6 +28,8 @@ export const MAX_INVOICE_ITEMS = 300;
 const MAX_TEXT = 140;
 const SUMMARY_CATEGORIES = 4;
 const SUMMARY_LARGEST = 3;
+// Teto de parcelas futuras numa importacao (cada compra ja vai no maximo ate 120x).
+export const MAX_FUTURE_INSTALLMENTS = 1000;
 
 // Pagamento da fatura anterior nao e compra: fica fora da importacao.
 const PAYMENT_LINE = /\b(pagamento|pagto|pgto|pago)\b.*\b(recebido|efetuado|fatura|factura|tarjeta|cartao|obrigado|deb|debito|c\/c|conta)\b|\bpago de (la )?(factura|tarjeta)\b|\bpagamento (de )?fatura\b/;
@@ -258,11 +261,13 @@ export function matchExistingRecords(invoice, existing = []) {
   const used = new Set();
   const matched = new Map();
   const cents = (value) => Math.round(Number(value) * 100);
+  // Parcela futura lancada antes (por fatura anterior ou na tela Parcelamentos) so casa com parcela.
+  const sameKind = (item, record) => Boolean(item.parcela) || !looksInstallment(record);
   const rules = [
-    (item, record) => item.data !== invoice.vencimento && closeDates(item.data, record.occurred_date),
-    (item, record) => record.due_date === invoice.vencimento,
+    (item, record) => sameKind(item, record) && item.data !== invoice.vencimento && closeDates(item.data, record.occurred_date),
+    (item, record) => sameKind(item, record) && record.due_date === invoice.vencimento,
     (item, record) => Boolean(item.parcela) && looksInstallment(record) && (record.competence === competence || String(record.due_date || '').slice(0, 7) === competence),
-    (item, record) => item.data === invoice.vencimento && String(record.competence || '') === competence && closeDates(record.occurred_date, invoice.vencimento, 40)
+    (item, record) => sameKind(item, record) && item.data === invoice.vencimento && String(record.competence || '') === competence && closeDates(record.occurred_date, invoice.vencimento, 40)
   ];
   // Regra mais forte primeiro para todas as compras, depois as mais fracas.
   for (const rule of rules) {
@@ -281,6 +286,73 @@ export function matchExistingRecords(invoice, existing = []) {
     && Math.abs(Number(record.amount) - total) <= Math.max(1, total * 0.01)
     && (String(record.due_date || '').slice(0, 7) === competence || record.competence === competence)) || null;
   return { matched, totalRecord };
+}
+
+function monthOf(record) {
+  return String(record.competence || '').slice(0, 7) || String(record.due_date || '').slice(0, 7);
+}
+
+/**
+ * Compras parceladas da fatura (parcela n/t com n < t): marca a parcela desta fatura como parte de
+ * uma serie (aparece em Parcelamentos) e monta as parcelas seguintes, uma por mes depois deste
+ * vencimento, ate a ultima. Parcela futura que ja existe no app (mesmo valor, parcela, mesmo mes:
+ * lancada na tela Parcelamentos, a mao ou por uma fatura anterior) fica de fora.
+ * records: os lancamentos montados por buildInvoiceRecords, na ordem de invoice.charges (muda os
+ * das compras parceladas). Devolve { futures: [{ id, data }], skipped, purchases, total, lastDue }.
+ */
+export function planInstallments(invoice, records, { key, existing = [] } = {}) {
+  const empty = { futures: [], skipped: 0, purchases: 0, total: 0, lastDue: '' };
+  if (invoice.modo === 'total') return empty;
+  const pool = existing.filter((record) => record && record.type === 'saida' && record.archived !== true
+    && Number.isFinite(Number(record.amount)) && looksInstallment(record));
+  const used = new Set();
+  const futures = [];
+  let skipped = 0;
+  let purchases = 0;
+  invoice.charges.forEach((item, index) => {
+    const record = records[index];
+    if (!record || item.tarifa || !item.parcela) return;
+    const { current, total } = item.parcela;
+    const parentId = `p_fatura_${key}_${index + 1}`;
+    Object.assign(record, { is_installment: true, installment_no: current, total_installments: total, parent_id: parentId, purchase_name: item.descricao });
+    if (current >= total) return;
+    purchases += 1;
+    for (let number = current + 1; number <= total; number += 1) {
+      const dueDate = addMonthsClamped(invoice.vencimento, number - current);
+      const month = dueDate.slice(0, 7);
+      const tolerance = Math.max(0.05, item.valor * 0.005);
+      const found = pool.find((other) => !used.has(other.id) && monthOf(other) === month
+        && Math.abs(Number(other.amount) - item.valor) <= tolerance);
+      if (found) {
+        used.add(found.id);
+        skipped += 1;
+        continue;
+      }
+      futures.push({
+        id: `fatura_${key}_${index + 1}_${number}`,
+        data: {
+          ...record,
+          description: `${item.descricao} (${number}/${total})`.slice(0, MAX_TEXT),
+          due_date: dueDate,
+          competence: month,
+          installment_no: number
+        }
+      });
+    }
+  });
+  if (futures.length > MAX_FUTURE_INSTALLMENTS) throw badRequest('TOO_MANY_INSTALLMENTS', `A fatura geraria mais de ${MAX_FUTURE_INSTALLMENTS} parcelas futuras.`);
+  return {
+    futures,
+    skipped,
+    purchases,
+    total: round2(futures.reduce((sum, entry) => sum + entry.data.amount, 0)),
+    lastDue: futures.reduce((last, entry) => (entry.data.due_date > last ? entry.data.due_date : last), '')
+  };
+}
+
+function formatMonth(iso) {
+  const match = /^(\d{4})-(\d{2})/.exec(String(iso || ''));
+  return match ? `${match[2]}/${match[1]}` : '';
 }
 
 function categoryLabel(name, es) {
@@ -331,7 +403,7 @@ export function reconcileInvoice(invoice) {
  * Resumo da fatura para o usuario confirmar (curto: ate ~1000 caracteres para caber nos botoes).
  * records: os lancamentos ja montados (com categoria resolvida).
  */
-export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = new Map(), totalRecord = null, currency = '' } = {}) {
+export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = new Map(), totalRecord = null, currency = '', installments: plan = null } = {}) {
   const es = String(locale || '').toLowerCase().startsWith('es');
   const t = (pt, esText) => (es ? esText : pt);
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -417,6 +489,15 @@ export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = n
     notes.push(t(`🔁 Já lançadas no app (não vou duplicar): ${plural(skipped.length, 'compra', 'compras')}, ${formatMoney(sum)}`,
       `🔁 Ya apuntadas en la app (no se duplican): ${plural(skipped.length, 'compra', 'compras')}, ${formatMoney(sum)}`));
   }
+  const futures = plan?.futures || [];
+  if (futures.length) {
+    notes.push(t(`📅 Parcelas futuras: ${plural(futures.length, 'parcela', 'parcelas')} de ${plural(plan.purchases, 'compra parcelada', 'compras parceladas')}, ${formatMoney(plan.total)}, até ${formatMonth(plan.lastDue)}`,
+      `📅 Cuotas futuras: ${plural(futures.length, 'cuota', 'cuotas')} de ${plural(plan.purchases, 'compra a plazos', 'compras a plazos')}, ${formatMoney(plan.total)}, hasta ${formatMonth(plan.lastDue)}`));
+  }
+  if (plan?.skipped) {
+    notes.push(t(`🔁 ${plural(plan.skipped, 'parcela futura já estava', 'parcelas futuras já estavam')} no app (não vou duplicar)`,
+      `🔁 ${plural(plan.skipped, 'cuota futura ya estaba', 'cuotas futuras ya estaban')} en la app (no se duplican)`));
+  }
   if (totalRecord) {
     const what = String(totalRecord.description || '').slice(0, 30);
     notes.push(t(`⚠️ Já existe "${what}" de ${formatMoney(Number(totalRecord.amount))}, parecido com o total desta fatura; se lançar as compras, vai contar duas vezes.`,
@@ -425,7 +506,14 @@ export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = n
   if (notes.length) blocks.push(notes);
 
   // Pergunta final (o n8n transforma "(sim/não)" em botoes).
-  if (!records.length) {
+  const futureText = futures.length
+    ? t(` e *${plural(futures.length, 'parcela futura', 'parcelas futuras')}* (${formatMoney(plan.total)}, até ${formatMonth(plan.lastDue)})`,
+      ` y *${plural(futures.length, 'cuota futura', 'cuotas futuras')}* (${formatMoney(plan.total)}, hasta ${formatMonth(plan.lastDue)})`)
+    : '';
+  if (!records.length && futures.length) {
+    blocks.push([t(`As compras desta fatura já estavam no app. Lanço só as *${plural(futures.length, 'parcela futura', 'parcelas futuras')}* (${formatMoney(plan.total)}, até ${formatMonth(plan.lastDue)})? Confirma? (sim/não)`,
+      `Las compras de esta factura ya estaban en la app. ¿Apunto solo las *${plural(futures.length, 'cuota futura', 'cuotas futuras')}* (${formatMoney(plan.total)}, hasta ${formatMonth(plan.lastDue)})? ¿Confirmas? (sí/no)`)]);
+  } else if (!records.length) {
     blocks.push([t('Todas as compras já estavam no app: não há nada novo para lançar.', 'Todas las compras ya estaban en la app: no hay nada nuevo que apuntar.')]);
   } else if (invoice.modo === 'total') {
     blocks.push([t(`Lanço um único gasto de ${formatMoney(records[0].amount)} com vencimento ${due}? Confirma? (sim/não)`,
@@ -434,8 +522,8 @@ export function invoiceSummary(invoice, records, locale = 'pt-BR', { matched = n
     const n = records.length;
     const sum = formatMoney(round2(records.reduce((acc, record) => acc + Number(record.amount || 0), 0)));
     const novos = matched.size ? t(n === 1 ? ' novo' : ' novos', n === 1 ? ' nuevo' : ' nuevos') : '';
-    blocks.push([t(`Lanço *${plural(n, 'lançamento', 'lançamentos')}${novos}* (${sum}) no cartão? Confirma? (sim/não)`,
-      `¿Apunto *${plural(n, 'movimiento', 'movimientos')}${novos}* (${sum}) en la tarjeta? ¿Confirmas? (sí/no)`)]);
+    blocks.push([t(`Lanço *${plural(n, 'lançamento', 'lançamentos')}${novos}* (${sum}) no cartão${futureText}? Confirma? (sim/não)`,
+      `¿Apunto *${plural(n, 'movimiento', 'movimientos')}${novos}* (${sum}) en la tarjeta${futureText}? ¿Confirmas? (sí/no)`)]);
   }
   return blocks.map((block) => block.join('\n')).join('\n\n');
 }
@@ -451,12 +539,16 @@ export function invoiceConfirmation(meta, locale = 'pt-BR') {
       : `✅ Anotado: fatura${card} de ${formatMoney(meta.valor)}, vence em ${due}.`;
   }
   const n = meta.quantidade;
+  const future = meta.futuras?.quantidade
+    ? (es ? `\n📅 ${meta.futuras.quantidade} ${meta.futuras.quantidade === 1 ? 'cuota futura apuntada' : 'cuotas futuras apuntadas'} hasta ${formatMonth(meta.futuras.ate)} (${formatMoney(meta.futuras.valor)}).`
+      : `\n📅 ${meta.futuras.quantidade} ${meta.futuras.quantidade === 1 ? 'parcela futura lançada' : 'parcelas futuras lançadas'} até ${formatMonth(meta.futuras.ate)} (${formatMoney(meta.futuras.valor)}).`)
+    : '';
   const skipped = meta.ja_lancadas
     ? (es ? `\n🔁 ${meta.ja_lancadas} ya ${meta.ja_lancadas === 1 ? 'estaba' : 'estaban'} en la app y no se ${meta.ja_lancadas === 1 ? 'duplicó' : 'duplicaron'}.` : `\n🔁 ${meta.ja_lancadas} já ${meta.ja_lancadas === 1 ? 'estava' : 'estavam'} no app e não ${meta.ja_lancadas === 1 ? 'foi duplicada' : 'foram duplicadas'}.`)
     : '';
   return es
-    ? `✅ Listo: ${n} ${n === 1 ? 'movimiento apuntado' : 'movimientos apuntados'} de la factura${card} (${formatMoney(meta.valor)}), vence el ${due}.${skipped}\nPuedes verlo todo en la app.`
-    : `✅ Pronto: ${n} ${n === 1 ? 'lançamento' : 'lançamentos'} da fatura${card} (${formatMoney(meta.valor)}), vencimento ${due}.${skipped}\nDá para ver tudo no app.`;
+    ? `✅ Listo: ${n} ${n === 1 ? 'movimiento apuntado' : 'movimientos apuntados'} de la factura${card} (${formatMoney(meta.valor)}), vence el ${due}.${future}${skipped}\nPuedes verlo todo en la app.`
+    : `✅ Pronto: ${n} ${n === 1 ? 'lançamento' : 'lançamentos'} da fatura${card} (${formatMoney(meta.valor)}), vencimento ${due}.${future}${skipped}\nDá para ver tudo no app.`;
 }
 
 export function invoiceAlreadyImported(locale = 'pt-BR') {
@@ -473,7 +565,7 @@ export function invoiceAlreadyImported(locale = 'pt-BR') {
 export function lastInvoiceImport(records = []) {
   const groups = new Map();
   records.forEach((record) => {
-    const match = /^fatura_([0-9a-f]+)_(?:\d+|t)$/.exec(String(record?.id || ''));
+    const match = /^fatura_([0-9a-f]+)_(?:\d+(?:_\d+)?|t)$/.exec(String(record?.id || ''));
     if (!match || record.archived === true) return;
     const group = groups.get(match[1]) || { key: match[1], records: [], created_at: '' };
     group.records.push(record);
@@ -490,7 +582,8 @@ export function lastInvoiceImport(records = []) {
     quantidade: latest.records.length,
     valor: round2(latest.records.reduce((sum, record) => sum + Number(record.amount || 0), 0)),
     cartao: sanitizeText(first.payment_method).slice(0, 40),
-    vencimento: String(first.due_date || ''),
+    // A fatura e o vencimento mais cedo do grupo (as parcelas futuras vem depois).
+    vencimento: latest.records.map((record) => String(record.due_date || '')).filter(Boolean).sort()[0] || String(first.due_date || ''),
     created_at: latest.created_at
   };
 }
