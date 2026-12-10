@@ -81,3 +81,76 @@ export function installmentConfirmation(firstRecord, serie, locale = 'pt-BR') {
     `1ª parcela vence em ${first} e a última em ${last}.`
   ].join(' ');
 }
+
+const FIELD_LABELS = Object.freeze({
+  description: ['descrição', 'descripción'],
+  amount: ['valor', 'importe'],
+  category_name: ['categoria', 'categoría'],
+  payment_method: ['pagamento', 'pago'],
+  due_date: ['vencimento', 'vencimiento'],
+  occurred_date: ['data', 'fecha'],
+  competence: ['competência', 'mes'],
+  status: ['status', 'estado'],
+  person: ['pessoa', 'persona']
+});
+
+const ES_STATUS = Object.freeze({ 'Em aberto': 'pendiente', 'Pago': 'pagado', 'Pendente': 'pendiente', 'Cancelado': 'cancelado' });
+
+function isEs(locale) {
+  return String(locale || '').toLowerCase().startsWith('es');
+}
+
+function shortRecord(publicRecord, es) {
+  const category = publicRecord.categoria ? (es ? ES_CATEGORIES[publicRecord.categoria] || publicRecord.categoria : publicRecord.categoria) : '';
+  const what = publicRecord.descricao || category;
+  const parts = [`*${what}*`, publicRecord.valor_formatado];
+  if (category && category.toLowerCase() !== String(what).toLowerCase()) parts.push(category);
+  const due = formatDate(publicRecord.vencimento);
+  if (due) parts.push(es ? `vence el ${due}` : `vence em ${due}`);
+  else if (publicRecord.data) parts.push(formatDate(publicRecord.data));
+  if (publicRecord.status) parts.push(es ? ES_STATUS[publicRecord.status] || publicRecord.status : publicRecord.status.toLowerCase());
+  return parts.filter(Boolean).join(' · ');
+}
+
+function changeText(field, value, es) {
+  const label = FIELD_LABELS[field]?.[es ? 1 : 0] || field;
+  let shown = value;
+  if (field === 'amount') shown = formatMoney(value);
+  else if (field === 'category_name' && es) shown = ES_CATEGORIES[value] || value;
+  else if (field === 'status' && es) shown = ES_STATUS[value] || value;
+  else if (/date$/.test(field)) shown = formatDate(value) || value;
+  return `${label}: ${shown === '' || shown === undefined || shown === null ? (es ? '(vacío)' : '(vazio)') : shown}`;
+}
+
+/**
+ * Pergunta pronta (no idioma do usuario) antes de pagar/editar/excluir um lancamento.
+ * @param {'marcar_pago'|'editar'|'excluir'} acao
+ * @param {object} publicRecord saida de toPublicRecord
+ * @param {object} [patch] alteracoes (so editar)
+ */
+export function actionQuestion(acao, publicRecord, locale = 'pt-BR', patch = {}) {
+  const es = isEs(locale);
+  const item = shortRecord(publicRecord, es);
+  const kind = publicRecord.tipo === 'receita' ? (es ? 'este ingreso' : 'esta receita') : (es ? 'este gasto' : 'esta despesa');
+  if (acao === 'marcar_pago') {
+    return es ? `¿Marco como pagado ${kind}?\n${item}\n\nResponde *sí* o *no*.` : `Marco como pago ${kind}?\n${item}\n\nResponda *sim* ou *não*.`;
+  }
+  if (acao === 'editar') {
+    const changes = Object.entries(patch)
+      .filter(([field]) => FIELD_LABELS[field])
+      .map(([field, value]) => `• ${changeText(field, value, es)}`);
+    return es
+      ? `¿Cambio ${kind}?\n${item}\n\n${changes.join('\n')}\n\nResponde *sí* o *no*.`
+      : `Altero ${kind}?\n${item}\n\n${changes.join('\n')}\n\nResponda *sim* ou *não*.`;
+  }
+  return es ? `¿Borro ${kind}?\n${item}\n\nResponde *sí* o *no*.` : `Excluo ${kind}?\n${item}\n\nResponda *sim* ou *não*.`;
+}
+
+/** Frase final depois do "sim" para pagar/editar/excluir. */
+export function actionConfirmation(acao, publicRecord, locale = 'pt-BR') {
+  const es = isEs(locale);
+  const item = shortRecord(publicRecord, es);
+  if (acao === 'marcar_pago') return es ? `✅ Marcado como pagado: ${item}` : `✅ Marcado como pago: ${item}`;
+  if (acao === 'editar') return es ? `✅ Actualizado: ${item}` : `✅ Alterado: ${item}`;
+  return es ? `🗑️ Borrado: ${item}` : `🗑️ Excluído: ${item}`;
+}
