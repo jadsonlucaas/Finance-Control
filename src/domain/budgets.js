@@ -235,6 +235,21 @@ export function buildBudgetStatus(records = [], budgets = [], competence) {
   };
 }
 
+/**
+ * Lancamentos que somam numa linha de orcamento do mes ('total' = todas as despesas do mes),
+ * do maior para o menor valor. Serve para o "Ver detalhes" da tela de Orcamentos.
+ */
+export function budgetLineRecords(records = [], budgets = [], competence, id) {
+  const expenses = budgetExpensesFor(records, competence);
+  const sort = (list) => [...list].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+  if (id === TOTAL_BUDGET_ID) return sort(expenses);
+  const budget = (Array.isArray(budgets) ? budgets : []).map((item) => normalizeBudget(item)).filter(Boolean)
+    .find((item) => item.id === id && item.scope === BUDGET_SCOPES.CATEGORY);
+  if (!budget) return [];
+  const key = normalizeBudgetName(budget.category_name);
+  return sort(expenses.filter((record) => normalizeBudgetName(recordCategoryName(record)) === key));
+}
+
 /** Procura o orcamento de uma categoria pelo nome (sem acento/caixa; aceita trecho). */
 export function findCategoryBudgetStatus(status, categoryName = '') {
   const wanted = normalizeBudgetName(categoryName);
