@@ -35,7 +35,9 @@ import {
   getPercentageCycleBaseValue,
   getPercentageRuleAmount,
   getPercentageRuleBaseValue,
-  isReserveOrInvestmentPercentageRule
+  isReserveOrInvestmentPercentageRule,
+  buildRefreshedPercentageOccurrence,
+  isPercentageOccurrenceAutoRefreshable
 } from '../domain/percentage-rules.js';
 import { defineLegacyGlobalBridge, getLegacyGlobalBridgeRegistry } from './bridgeRegistry.js';
 
@@ -97,7 +99,9 @@ export function createFinanceDomainApi() {
     getPercentageCycleBaseValue,
     getPercentageRuleAmount,
     getPercentageRuleBaseValue,
-    isReserveOrInvestmentPercentageRule
+    isReserveOrInvestmentPercentageRule,
+    buildRefreshedPercentageOccurrence,
+    isPercentageOccurrenceAutoRefreshable
   };
 }
 

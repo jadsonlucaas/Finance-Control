@@ -319,3 +319,61 @@ export function buildPercentageOccurrenceRecord({
     schema_version: Number(metadata.schema_version || 1)
   };
 }
+
+function moneyCents(value) {
+  return Math.round((Number(value) || 0) * 100);
+}
+
+/**
+ * Uma ocorrencia de regra percentual ja salva continua acompanhando a base do mes
+ * (H.E., salario, descontos) enquanto estiver em aberto e sem valor editado a mao.
+ * Paga, arquivada ou editada manualmente: o valor fica fixo.
+ */
+export function isPercentageOccurrenceAutoRefreshable(record = {}) {
+  if (!record || record.type !== 'saida' || record.generated_percentage_rule !== true) return false;
+  if (record.virtual_record === true) return false;
+  if (record.status === 'Pago' || record.paid_at) return false;
+  if (record.archived === true) return false;
+  if (record.percentage_materialization_manual_edit === true || record.manual_edit === true) return false;
+  return true;
+}
+
+/**
+ * Devolve a ocorrencia salva com o valor recalculado, ou null quando nada mudou.
+ * `live` e a ocorrencia calculada agora com a mesma regra/pessoa/mes.
+ */
+export function buildRefreshedPercentageOccurrence(persisted = {}, live = null, now = () => new Date().toISOString()) {
+  if (!isPercentageOccurrenceAutoRefreshable(persisted) || !live) return null;
+  const liveAmountCents = moneyCents(live.amount);
+  if (liveAmountCents <= 0) return null;
+  const liveBaseCents = moneyCents(live.percentage_base_amount);
+  const sameAmount = liveAmountCents === moneyCents(persisted.amount);
+  const sameBase = !('percentage_base_amount' in live) || liveBaseCents === moneyCents(persisted.percentage_base_amount);
+  const ruleFields = ['description', 'percentage_rate', 'percentage_base', 'cycle']
+    .filter((field) => live[field] !== undefined && live[field] !== '' && String(live[field]) !== String(persisted[field] ?? ''));
+  if (sameAmount && sameBase && !ruleFields.length) return null;
+  const updated = {
+    ...persisted,
+    amount: liveAmountCents / 100,
+    updated_at: now()
+  };
+  ruleFields.forEach((field) => {
+    updated[field] = live[field];
+  });
+  if ('percentage_base_amount' in live) {
+    updated.percentage_base_amount = liveBaseCents / 100;
+    if ('percentage_base_amount_cents' in persisted) updated.percentage_base_amount_cents = liveBaseCents;
+  }
+  if ('percentage_calculated_amount_cents' in persisted) updated.percentage_calculated_amount_cents = liveAmountCents;
+  return updated;
+}
+
+/**
+ * Marca a ocorrencia como editada a mao quando o usuario muda o valor no formulario,
+ * para que o recalculo automatico nao sobrescreva a escolha dele.
+ */
+export function markPercentageOccurrenceManualEdit(editingRecord = {}, editedPayload = {}) {
+  if (editingRecord?.generated_percentage_rule !== true) return editedPayload;
+  if (moneyCents(editedPayload.amount) === moneyCents(editingRecord.amount)) return editedPayload;
+  return { ...editedPayload, percentage_materialization_manual_edit: true };
+}

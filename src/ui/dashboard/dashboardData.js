@@ -151,7 +151,18 @@ function getDashboardGeneratedPercentageSaidas(start = '', end = '') {
   return records;
 }
 
+function refreshPersistedPercentageExits() {
+  const refresh = getWindowFunction('refreshPersistedPercentageExitAmounts');
+  if (!refresh) return;
+  try {
+    refresh();
+  } catch (error) {
+    console.warn('Erro ao recalcular regras percentuais salvas', error);
+  }
+}
+
 function buildDashboardReadModelFromLegacyAdapters() {
+  refreshPersistedPercentageExits();
   const filters = readDashboardFilterState();
   const months = getDashboardMonthKeys(filters.start, filters.end);
   const cacheKey = JSON.stringify({
@@ -192,6 +203,7 @@ function buildDashboardReadModelFromLegacyAdapters() {
  */
 export function getDashboardMonthTotals(month = '') {
   if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return null;
+  refreshPersistedPercentageExits();
   const filters = { ...readDashboardFilterState(), start: month, end: month };
   const model = buildDashboardReadModel({
     records: queryFinanceRecordsForTarget({}, window),
