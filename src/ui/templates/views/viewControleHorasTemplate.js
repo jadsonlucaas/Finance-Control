@@ -13,6 +13,23 @@ export function viewControleHorasTemplate() {
                         <button id="btn-new-hour-control" type="button" class="bg-accent hover:bg-accentDark text-white text-sm font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1"><i data-lucide="plus" class="w-4 h-4"></i> Novo lançamento</button>
                     </div>
                 </div>
+                <div id="overtime-chart-card" class="glass rounded-xl p-4 mb-4">
+                    <div class="flex items-start justify-between gap-3 flex-wrap mb-3">
+                        <div>
+                            <h3 class="text-sm font-semibold text-textSecondary">Horas extras x valor recebido</h3>
+                            <p class="text-xs text-textSecondary mt-1">Cada mês é a competência em que a H.E. foi paga. As horas foram trabalhadas no mês anterior.</p>
+                        </div>
+                        <label id="overtime-chart-person-wrap" class="hidden text-xs text-textSecondary flex items-center gap-2">
+                            <span>Pessoa</span>
+                            <select id="overtime-chart-person" class="text-xs rounded-lg min-w-[140px]"></select>
+                        </label>
+                    </div>
+                    <div id="overtime-chart-totals" class="overtime-chart-totals grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3"></div>
+                    <div id="overtime-chart-wrap" class="overtime-chart-wrap">
+                        <canvas id="overtime-chart-canvas" role="img" aria-label="Gráfico de horas extras e valor recebido por mês"></canvas>
+                    </div>
+                    ${emptyStateHtml({ id: 'overtime-chart-empty', hidden: true, icon: 'clock', title: 'Sem horas extras no período', text: 'Lance horas extras para comparar as horas feitas com o valor recebido em cada mês.' })}
+                </div>
                 <div class="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-4">
                     <div class="glass rounded-xl p-4 xl:col-span-2">
                         <div class="flex items-center justify-between gap-3 mb-4">

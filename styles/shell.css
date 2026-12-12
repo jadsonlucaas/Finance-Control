@@ -3688,3 +3688,30 @@ html.sidebar-collapsed #main-tabs [data-premium-badge] {
         display: none;
     }
 }
+
+/* Controle de Horas: gráfico horas extras x valor recebido. */
+.overtime-chart-wrap {
+    position: relative;
+    height: 280px;
+}
+
+.overtime-chart-totals .overtime-chart-total {
+    border: 1px solid rgba(var(--color-surface-light) / 1);
+    border-radius: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    min-width: 0;
+}
+
+.overtime-chart-totals .overtime-chart-total p:last-child {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+@media (max-width: 639px) {
+    .overtime-chart-wrap {
+        height: 240px;
+    }
+}
