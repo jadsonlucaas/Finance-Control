@@ -785,6 +785,91 @@
                 return persisted;
             }
 
+            // Ocorrencias salvas e ainda em aberto acompanham a base do mes (ex.: H.E. lancada
+            // depois). Pagas, arquivadas ou com valor editado a mao ficam fixas.
+            let percentageExitRefreshKey = '';
+            let percentageExitRefreshTimer = null;
+            const pendingPercentageExitRefreshIds = new Set();
+
+            function findActiveRuleForPercentageExitRecord(record = {}) {
+                const competence = normalizeCompetenceKey(record.competence || record.due_date || '');
+                return percentageExitRules.find((rule) =>
+                    rule.active !== false &&
+                    !(rule.startCompetence && competence && competence < rule.startCompetence) &&
+                    isPercentageExitRecordLinkedToRule(record, rule)
+                ) || null;
+            }
+
+            function buildRefreshedPercentageExitRecord(record = {}) {
+                const domain = window.financeDomain || {};
+                if (typeof domain.buildRefreshedPercentageOccurrence !== 'function') return null;
+                if (!isPersistedPercentageExitRecord(record) || !domain.isPercentageOccurrenceAutoRefreshable(record)) return null;
+                const rule = findActiveRuleForPercentageExitRecord(record);
+                if (!rule) return null;
+                const live = buildPercentageExitRecord(rule, record.person || '', record.competence || record.due_date || '', { virtual: true });
+                return domain.buildRefreshedPercentageOccurrence(record, live);
+            }
+
+            function getPercentageExitRefreshKey() {
+                return [
+                    window.__financeDataVersion || 0,
+                    JSON.stringify(percentageExitRules.map((rule) => [rule.id, rule.name, rule.person, rule.percentage, rule.base, rule.cycle, rule.active, rule.startCompetence]))
+                ].join('|');
+            }
+
+            function refreshPersistedPercentageExitAmounts() {
+                if (!Array.isArray(allRecords) || !allRecords.length) return 0;
+                loadPercentageExitRules();
+                const key = getPercentageExitRefreshKey();
+                if (key === percentageExitRefreshKey) return 0;
+                let changed = 0;
+                allRecords.forEach((record, index) => {
+                    const updated = buildRefreshedPercentageExitRecord(record);
+                    if (!updated) return;
+                    allRecords[index] = updated;
+                    pendingPercentageExitRefreshIds.add(String(updated.id || ''));
+                    changed += 1;
+                });
+                if (changed) {
+                    window.__financeDataVersion = (window.__financeDataVersion || 0) + 1;
+                    schedulePercentageExitRefreshWrites();
+                }
+                percentageExitRefreshKey = getPercentageExitRefreshKey();
+                return changed;
+            }
+
+            function schedulePercentageExitRefreshWrites() {
+                if (percentageExitRefreshTimer) clearTimeout(percentageExitRefreshTimer);
+                percentageExitRefreshTimer = setTimeout(() => {
+                    flushPercentageExitRefreshWrites().catch((error) => {
+                        console.warn('Nao foi possivel salvar o recalculo das regras percentuais', error);
+                    });
+                }, 1500);
+            }
+
+            async function flushPercentageExitRefreshWrites() {
+                percentageExitRefreshTimer = null;
+                if (!window.dataSdk?.upsert || !window.authSdk?.getCurrentUser?.()) return;
+                const ids = [...pendingPercentageExitRefreshIds];
+                pendingPercentageExitRefreshIds.clear();
+                for (const id of ids) {
+                    // Rele o registro atual: se foi pago/editado nesse meio tempo, nao sobrescreve.
+                    const current = (Array.isArray(allRecords) ? allRecords : []).find((record) => String(record?.id || '') === id);
+                    if (!current || !isPersistedPercentageExitRecord(current) || !window.financeDomain?.isPercentageOccurrenceAutoRefreshable?.(current)) continue;
+                    const record = buildRefreshedPercentageExitRecord(current) || current;
+                    const result = await window.dataSdk.upsert(record);
+                    if (!result?.isOk) console.warn('Recalculo de regra percentual nao salvo', id, result?.error || '');
+                }
+            }
+
+            window.addEventListener('financeRecordsChanged', () => {
+                try {
+                    refreshPersistedPercentageExitAmounts();
+                } catch (error) {
+                    console.warn('Erro ao recalcular regras percentuais salvas', error);
+                }
+            });
+
             function excludeDashboardDetailRecord(record = {}) {
                 if (!record?.id || !dashboardDetailContext) return;
                 dashboardDetailContext.excludedIds = [...new Set([...(dashboardDetailContext.excludedIds || []), record.id])];
@@ -873,7 +958,8 @@
                 buildPercentageExitRecord,
                 dedupePercentageExitRecords,
                 schedulePercentageExitMaterialization,
-                materializePercentageExitRulesForRange
+                materializePercentageExitRulesForRange,
+                refreshPersistedPercentageExitAmounts
             });
 
             function getPercentageRuleGeneratedRecords(options = {}) {

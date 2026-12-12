@@ -122,6 +122,7 @@ export const FINANCE_RECORD_SCHEMAS = Object.freeze({
       percentage_occurrence_key: { kind: 'string', optional: true },
       percentage_rule_version: { kind: 'positiveInteger', optional: true },
       percentage_materialized_at: { kind: 'isoDateTime', optional: true },
+      percentage_materialization_manual_edit: { kind: 'boolean', optional: true },
       percentage_calculation_version: { kind: 'positiveInteger', optional: true },
       percentage_rate: { kind: 'number', optional: true },
       percentage_base: { kind: 'string', optional: true },

@@ -1,5 +1,6 @@
 import { roundCurrency } from '../core/money.js';
 import { createInstallmentSeries } from './installmentSeries.js';
+import { markPercentageOccurrenceManualEdit } from './percentage-rules.js';
 import {
   CreateRecurrenceSeries,
   analyzeRecurrenceSeries,
@@ -157,7 +158,7 @@ export function buildEditedEntradaPayload(editingRecord = {}, payload = {}) {
 }
 
 export function buildEditedSaidaPayload(editingRecord = {}, input = {}) {
-  return {
+  return markPercentageOccurrenceManualEdit(editingRecord, {
     ...editingRecord,
     type: 'saida',
     person: input.person || '',
@@ -175,7 +176,7 @@ export function buildEditedSaidaPayload(editingRecord = {}, input = {}) {
     recurrence: input.recurrence || '',
     id: editingRecord.id,
     created_at: editingRecord.created_at
-  };
+  });
 }
 
 export function buildInstallmentSaidaPayloads(input = {}) {
