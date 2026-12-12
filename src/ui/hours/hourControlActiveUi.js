@@ -4,6 +4,7 @@ import { roundCurrency } from '../../core/money.js';
 import { createMemoryMutationAttemptStore } from '../records/mutationAttemptStore.js';
 import { createHourControlController } from './hourControlController.js';
 import { createHourControlPresenter } from './hourControlPresenter.js';
+import { renderOvertimeMonthlyChart } from './overtimeMonthlyChart.js';
 
 export const HOUR_CONTROL_ACTIVE_UI_RUNTIME_MARKER = 'finance-hour-control-active-ui-runtime';
 
@@ -316,7 +317,10 @@ export function installHourControlActiveUi(target = globalThis) {
   function renderControleHorasModern() {
     const competence = byId(target, 'controle-horas-competencia');
     if (competence && !competence.value) competence.value = target.thisMonth || '';
-    return controller.load(currentFilters(target)).finally(() => target.lucide?.createIcons?.());
+    return controller.load(currentFilters(target)).finally(() => {
+      renderOvertimeMonthlyChart(target);
+      target.lucide?.createIcons?.();
+    });
   }
 
   function openHourControlModalModern() {

@@ -259,6 +259,10 @@ test('active users create and edit bank-hour records locally without leaking A -
   await signIn(page, userA);
   await openHourControl(page);
   await expect(page.locator('#controle-horas-meta')).toContainText('0 lancamento');
+  // Grafico de horas extras x valor recebido: sem hora extra, mostra o estado vazio.
+  await expect(page.locator('#overtime-chart-card')).toBeVisible();
+  await expect(page.locator('#overtime-chart-empty')).toBeVisible();
+  await expect(page.locator('#overtime-chart-wrap')).toBeHidden();
 
   await openHourModal(page);
   await fillBankHourForm(page, { endTime: '17:00', note: INITIAL_NOTE });
@@ -289,6 +293,9 @@ test('active users create and edit bank-hour records locally without leaking A -
     owner_uid: userA.uid,
     owner_email: userA.email
   });
+
+  // Banco de horas nao e hora extra paga: o grafico continua vazio.
+  await expect(page.locator('#overtime-chart-empty')).toBeVisible();
 
   const persistedAfterCreate = await waitHourRecordsAs(userA, 1);
   expect(persistedAfterCreate[0].id).toBe(created.id);
