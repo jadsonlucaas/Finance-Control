@@ -345,7 +345,7 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     detailId: '',
     form: { target: '', amount: '', editing: false },
     view: BUDGET_VIEWS.LIMITS,
-    plan: { months: PLAN_DEFAULT_MONTHS, ceiling: null, ceilingInput: '', message: null }
+    plan: { months: PLAN_DEFAULT_MONTHS, ceiling: null, ceilingInput: '', startMonth: '', message: null }
   };
   let subscription = null;
   // Resumos dos meses: recalculados so quando os lancamentos mudam (custa ~15 meses de calculo).
@@ -369,7 +369,7 @@ export function installBudgetsUi(target = globalThis, options = {}) {
       }
     }
     if (!planSnapshots) return { planUnavailable: true, planResult: null };
-    const planResult = projectPlan({ snapshots: planSnapshots, budgets: state.budgets, currentCompetence, months: state.plan.months, ceiling: state.plan.ceiling });
+    const planResult = projectPlan({ snapshots: planSnapshots, budgets: state.budgets, currentCompetence, months: state.plan.months, ceiling: state.plan.ceiling, startMonth: state.plan.startMonth });
     return { planUnavailable: false, planResult };
   }
 
@@ -383,13 +383,17 @@ export function installBudgetsUi(target = globalThis, options = {}) {
 
   function simulate(formElement) {
     const raw = formElement.querySelector?.('#plan-ceiling')?.value || '';
+    const startMonth = formElement.querySelector?.('#plan-start')?.value || '';
     const amount = parsePlanAmount(raw);
     if (amount === null || !Number.isFinite(amount)) {
       state.plan = { ...state.plan, ceilingInput: raw, message: { type: 'error', text: errorText({ message: 'INVALID_AMOUNT' }) } };
       return paint();
     }
-    state.plan = { ...state.plan, ceiling: amount, ceilingInput: raw, message: null };
+    state.plan = { ...state.plan, ceiling: amount, ceilingInput: raw, startMonth, message: null };
     paint();
+    // Leva o foco ao resumo, para ver o resultado da simulacao (no celular ele fica acima).
+    const reduce = target.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    documentRef.querySelector?.('[data-plan-summary]')?.scrollIntoView?.({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
   }
 
   async function savePlan() {
@@ -575,7 +579,7 @@ export function installBudgetsUi(target = globalThis, options = {}) {
       paint();
       documentRef.querySelector?.(`[data-budget-view="${next}"]`)?.focus?.();
     } else if (el.hasAttribute('data-plan-clear')) {
-      state.plan = { ...state.plan, ceiling: null, ceilingInput: '', message: null };
+      state.plan = { ...state.plan, ceiling: null, ceilingInput: '', startMonth: '', message: null };
       paint();
     } else if (el.hasAttribute('data-plan-save')) {
       savePlan();
@@ -610,7 +614,7 @@ export function installBudgetsUi(target = globalThis, options = {}) {
       state.budgets = [];
       state.loading = true;
       planSnapshots = null;
-      state.plan = { months: PLAN_DEFAULT_MONTHS, ceiling: null, ceilingInput: '', message: null };
+      state.plan = { months: PLAN_DEFAULT_MONTHS, ceiling: null, ceilingInput: '', startMonth: '', message: null };
     }
     // Aberta direto em #/orcamentos (F5): a tela desenhou antes do login e ficava no
     // esqueleto para sempre. Com o usuario conhecido, comeca a escutar e redesenha.
