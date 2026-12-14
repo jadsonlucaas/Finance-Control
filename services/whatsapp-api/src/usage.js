@@ -38,7 +38,7 @@ export function countRecordsRead(count) {
   if (counter && Number.isFinite(count) && count > 0) counter.records_read += count;
 }
 
-const COUNTED_LISTS = ['listFinanceRecords', 'listReferenceRecords', 'listBudgets'];
+const COUNTED_LISTS = ['listFinanceRecords', 'listReferenceRecords', 'listBudgets', 'listMonthlySnapshots'];
 
 /**
  * Conta os documentos devolvidos pelas leituras grandes do store. Deve ficar POR BAIXO

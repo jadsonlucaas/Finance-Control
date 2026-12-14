@@ -1,0 +1,136 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../../../services/whatsapp-api/src/app.js';
+import { createMemoryStore } from '../../../services/whatsapp-api/src/memoryStore.js';
+import { createPhoneResolver, parsePhoneLinks } from '../../../services/whatsapp-api/src/phoneLinks.js';
+import { buildProjection, parseCuts, resolveProjectionRequest, variableAverage, snapshotFigures } from '../../../services/whatsapp-api/src/planning.js';
+
+const API_KEY = 'test-key-123';
+const PHONE = '+55 11 98888 7777';
+const UID = 'user-a';
+const OTHER_UID = 'user-b';
+const NOW = new Date('2026-12-14T15:00:00Z');
+
+// Numeros ficticios.
+function snapshot(competence, { entradas = 4000, fixas = 200, parcelas = 600, regras = 0, variaveis = 3000, categorias = [] } = {}) {
+  const total = fixas + parcelas + regras + variaveis;
+  return {
+    owner_uid: UID,
+    competence,
+    schema_version: 1,
+    source: 'dashboard',
+    entradas: { total: entradas, salario_bruto: 5000, horas_extras: 0, outros_proventos: 0, inss: 0, irrf: 0, outros_descontos: 0 },
+    saidas: { total, pagas: 0, em_aberto: total, fixas, variaveis, parcelas, regras_percentuais: regras },
+    saldo_previsto: entradas - total,
+    categorias,
+    quantidade_saidas: 10,
+    calculated_at: '2026-12-14T12:00:00.000Z'
+  };
+}
+
+function setup({ snapshots = [], budgets = {} } = {}) {
+  const store = createMemoryStore({ [UID]: [], [OTHER_UID]: [] });
+  snapshots.forEach((item) => store._setMonthlySnapshot(UID, item.competence, item));
+  store._setMonthlySnapshot(OTHER_UID, '2026-12', snapshot('2026-12', { entradas: 999999 }));
+  Object.entries(budgets).forEach(([id, data]) => store._setBudget(UID, id, data));
+  const resolver = createPhoneResolver(parsePhoneLinks(JSON.stringify([{ telefone: PHONE, uid: UID, chatwootAccountId: '3' }])));
+  let counter = 0;
+  const app = createApp({ store, resolver, apiKey: API_KEY, now: () => NOW, logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() }, newId: () => `id-${++counter}` });
+  const call = (route, body = {}) => app.handle({ method: 'POST', path: `/internal/whatsapp/${route}`, headers: { 'x-api-key': API_KEY }, body: { telefone: PHONE, accountId: 3, ...body } });
+  return { call, store };
+}
+
+const HISTORY = [
+  snapshot('2026-09', { variaveis: 3000 }),
+  snapshot('2026-10', { variaveis: 3600 }),
+  snapshot('2026-11', { variaveis: 3300 }),
+  snapshot('2026-12', { variaveis: 1000, categorias: [{ nome: 'Mercado', total: 700, compromissado: false }, { nome: 'Energia', total: 200, compromissado: true }] }),
+  snapshot('2027-01', { variaveis: 0 }),
+  snapshot('2027-02', { variaveis: 0, parcelas: 300 })
+];
+
+describe('planejamento: regras puras', () => {
+  it('media de variaveis usa os 3 meses fechados antes do atual', () => {
+    const byMonth = new Map(HISTORY.map(snapshotFigures).map((item) => [item.competencia, item]));
+    expect(variableAverage(byMonth, '2026-12')).toEqual({ valor: 3300, meses: ['2026-09', '2026-10', '2026-11'], base: 'media' });
+  });
+
+  it('valida pedido: meses limitados a 12 a frente, cortes em JSON', () => {
+    const request = resolveProjectionRequest({ meses: 20, cortes: '[{"categoria":"Lazer","valor":"300"}]' }, '2026-12');
+    expect(request.inicio).toBe('2026-12');
+    expect(request.meses).toBe(12);
+    expect(request.cortes).toEqual([{ categoria: 'Lazer', valor: 300 }]);
+    expect(() => resolveProjectionRequest({ competencia_inicio: '2029-01' }, '2026-12')).toThrow();
+    expect(() => parseCuts([{ valor: -1 }])).toThrow();
+  });
+
+  it('sem resumos: pede para abrir o app, sem inventar numeros', () => {
+    const result = buildProjection({ snapshots: [], currentCompetence: '2026-12', request: resolveProjectionRequest({}, '2026-12') });
+    expect(result.status).toBe('sem_resumo');
+    expect(result.resposta_usuario).toMatch(/abra o app/i);
+  });
+});
+
+describe('whatsapp-api: planejamento', () => {
+  it('projecao sem plano usa a media para variaveis futuros', async () => {
+    const { call } = setup({ snapshots: HISTORY });
+    const response = await call('planejamento/projecao', { meses: 3 });
+    expect(response.status).toBe(200);
+    const { meses, tem_plano: temPlano, totais } = response.body;
+    expect(temPlano).toBe(false);
+    expect(meses.map((item) => item.competencia)).toEqual(['2026-12', '2027-01', '2027-02']);
+    // 4000 - (200+600) - max(1000, 3300)
+    expect(meses[0].saldo_sem_ajuste).toBe(-100);
+    expect(meses[2].saldo_sem_ajuste).toBe(4000 - 500 - 3300);
+    expect(totais.acumulado_sem_ajuste).toBe(-100 - 100 + 200);
+    expect(response.body.resposta_usuario).toContain('Projeção dez/26 a fev/27');
+  });
+
+  it('simulacao com teto e corte mostra os dois cenarios', async () => {
+    const { call } = setup({ snapshots: HISTORY });
+    const response = await call('planejamento/projecao', { meses: 2, teto_variaveis: 2800, cortes: [{ categoria: 'Lazer', valor: 300 }] });
+    const [dez, jan] = response.body.meses;
+    expect(dez.teto_variaveis_plano).toBe(2500);
+    expect(dez.saldo_plano).toBe(4000 - 800 - 2500);
+    expect(jan.saldo_plano).toBe(700);
+    expect(response.body.resposta_usuario).toMatch(/com plano \+R\$ 700,00/);
+    expect(response.body.resposta_usuario).toMatch(/cortar R\$ 300,00 em Lazer/);
+  });
+
+  it('orcamento total salvo vira o plano (teto = limite - compromissos)', async () => {
+    const { call } = setup({ snapshots: HISTORY, budgets: { total: { scope: 'total', category_name: '', limits: { '2026-12': 3500 } } } });
+    const response = await call('planejamento/projecao', { meses: 2 });
+    expect(response.body.tem_plano).toBe(true);
+    expect(response.body.meses[1].teto_variaveis_plano).toBe(2700);
+    expect(response.body.meses[1].saldo_plano).toBe(500);
+  });
+
+  it('diagnostico do mes atual: renda, compromissos, media e teto para nao ficar no vermelho', async () => {
+    const { call } = setup({ snapshots: HISTORY });
+    const response = await call('planejamento/diagnostico', {});
+    expect(response.status).toBe(200);
+    const body = response.body;
+    expect(body.competencia).toBe('2026-12');
+    expect(body.entradas).toBe(4000);
+    expect(body.compromissos).toBe(800);
+    expect(body.saldo_lancado).toBe(2200);
+    expect(body.saldo_previsto).toBe(-100);
+    expect(body.teto_variaveis_para_zerar).toBe(3200);
+    expect(body.maiores_categorias[0].nome).toBe('Mercado');
+    expect(body.resposta_usuario).toContain('Diagnóstico de dez/26');
+    expect(body.resposta_usuario).not.toContain('999');
+  });
+
+  it('telefone nao vinculado nao le resumo de ninguem', async () => {
+    const { call } = setup({ snapshots: HISTORY });
+    const response = await call('planejamento/projecao', { meses: 1, telefone: '+34 600 000 000' });
+    expect(response.status).toBe(403);
+    expect(JSON.stringify(response.body)).not.toContain('999');
+  });
+
+  it('sem resumo do usuario: status sem_resumo (nao usa resumo de outra conta)', async () => {
+    const { call } = setup({ snapshots: [] });
+    const response = await call('planejamento/diagnostico', {});
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe('sem_resumo');
+  });
+});

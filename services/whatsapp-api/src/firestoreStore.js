@@ -514,6 +514,14 @@ export function createFirestoreStore(db) {
         return next;
       });
     },
+    /** Resumos mensais gravados pelo Dashboard (planejamento), de `from` a `to` ('AAAA-MM'). */
+    async listMonthlySnapshots(uid, { from, to }) {
+      const snapshot = await userDoc(uid).collection('monthly_snapshots')
+        .where('competence', '>=', from)
+        .where('competence', '<=', to)
+        .get();
+      return snapshot.docs.map((doc) => ({ ...doc.data(), competence: doc.id }));
+    },
     async listReferenceRecords(uid) {
       // Referencias globais (shared_macros/shared_categories) + pessoais do proprio usuario.
       const [macros, categories, personal] = await Promise.all([

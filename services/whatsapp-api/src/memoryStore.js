@@ -296,6 +296,17 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
       if (data) bucket(uid).budgets.set(id, clone(data));
       else bucket(uid).budgets.delete(id);
     },
+    async listMonthlySnapshots(uid, { from, to }) {
+      const snapshots = bucket(uid).snapshots || new Map();
+      return [...snapshots.entries()]
+        .filter(([competence]) => competence >= from && competence <= to)
+        .map(([competence, data]) => ({ ...clone(data), competence }));
+    },
+    _setMonthlySnapshot(uid, competence, data) {
+      const snapshots = bucket(uid).snapshots ||= new Map();
+      if (data) snapshots.set(competence, clone(data));
+      else snapshots.delete(competence);
+    },
     async listReferenceRecords(uid) {
       const personal = [...bucket(uid).records.values()].filter((record) => record.type === 'macro' || record.type === 'categoria');
       return [...shared, ...personal].map(clone);
