@@ -143,7 +143,16 @@ export function resolveProjectionRequest(body = {}, currentCompetence) {
   const lastAllowed = shiftCompetence(currentCompetence, MAX_FUTURE_MONTHS);
   const earliest = shiftCompetence(currentCompetence, -PLANNING_AVERAGE_MONTHS);
   if (inicio > lastAllowed || inicio < earliest) throw new ApiError(400, 'INVALID_COMPETENCE', 'competencia_inicio fora do periodo do planejamento.');
-  const requested = body.meses === undefined || body.meses === null || body.meses === '' ? PLANNING_DEFAULT_MONTHS : Number(body.meses);
+  // "ate junho": a IA manda o mes final (competencia_fim) em vez de contar meses.
+  const fim = body.competencia_fim;
+  if (fim !== undefined && fim !== null && fim !== '' && !isCompetence(fim)) throw new ApiError(400, 'INVALID_COMPETENCE', 'Use competencia_fim no formato AAAA-MM.');
+  if (fim && fim < inicio) throw new ApiError(400, 'INVALID_COMPETENCE', 'competencia_fim antes de competencia_inicio.');
+  let fromEnd = null;
+  if (fim) {
+    fromEnd = 1;
+    while (shiftCompetence(inicio, fromEnd - 1) < fim && fromEnd < PLANNING_MAX_MONTHS) fromEnd += 1;
+  }
+  const requested = fromEnd ?? (body.meses === undefined || body.meses === null || body.meses === '' ? PLANNING_DEFAULT_MONTHS : Number(body.meses));
   if (!Number.isInteger(requested) || requested < 1) throw new ApiError(400, 'INVALID_MONTHS', 'meses deve ser um numero inteiro de 1 a 12.');
   // O Dashboard so calcula ate 12 meses a frente.
   const lastMonth = [shiftCompetence(inicio, Math.min(requested, PLANNING_MAX_MONTHS) - 1), lastAllowed].sort()[0];
@@ -301,7 +310,7 @@ function projectionText(result, es) {
       : `Plano = seu orçamento total (${formatMoney(planMonth.teto_variaveis_plano)}/mês para variáveis em ${monthShort(planMonth.competencia, es)}).`);
   }
   const openPlan = meses.filter((month) => !month.realizado && month.teto_variaveis_plano !== null);
-  if (openPlan.length && media.base === 'media' && openPlan.every((month) => month.teto_variaveis_plano >= month.variaveis_sem_ajuste)) {
+  if (openPlan.length && media.base === 'media' && openPlan.every((month) => month.teto_variaveis_plano >= media.valor)) {
     lines.push(es
       ? 'El tope está por encima de tu promedio: no reduce la proyección. Para ahorrar más, prueba un tope menor.'
       : 'O teto está acima da sua média: ele não reduz a projeção. Para sobrar mais, teste um teto menor.');
