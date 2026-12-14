@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../../services/whatsapp-api/src/app.js';
 import { createMemoryStore } from '../../../services/whatsapp-api/src/memoryStore.js';
 import { createPhoneResolver, parsePhoneLinks } from '../../../services/whatsapp-api/src/phoneLinks.js';
-import { buildProjection, parseCuts, parseMonthText, resolveProjectionRequest, variableAverage, snapshotFigures } from '../../../services/whatsapp-api/src/planning.js';
+import { buildProjection, monthFromUserText, parseCuts, parseMonthText, resolveProjectionRequest, variableAverage, snapshotFigures } from '../../../services/whatsapp-api/src/planning.js';
 
 const API_KEY = 'test-key-123';
 const PHONE = '+55 11 98888 7777';
@@ -77,6 +77,15 @@ describe('planejamento: regras puras', () => {
     expect(parseMonthText('2027-08', '2026-12')).toBe('2027-08');
     expect(parseMonthText('', '2026-12')).toBe('');
     expect(() => parseMonthText('semana que vem', '2026-12')).toThrow();
+  });
+
+  it('mensagem do usuario com ate/hasta + mes vence a contagem da IA', () => {
+    expect(monthFromUserText('como quedó hasta junio?', '2026-12')).toBe('2027-06');
+    expect(monthFromUserText('Como fico até o fim de março de 2027?', '2026-12')).toBe('2027-03');
+    expect(monthFromUserText('hasta el mes de agosto', '2026-12')).toBe('2027-08');
+    expect(monthFromUserText('como estou este mês?', '2026-12')).toBe('');
+    expect(monthFromUserText('ate amanha', '2026-12')).toBe('');
+    expect(resolveProjectionRequest({ meses: '6', texto_usuario: 'cómo quedo hasta junio?' }, '2026-12').meses).toBe(7);
   });
 
   it('sem resumos: pede para abrir o app, sem inventar numeros', () => {

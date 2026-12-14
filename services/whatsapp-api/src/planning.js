@@ -172,6 +172,18 @@ export function parseMonthText(text, inicio) {
   return sameYear >= inicio ? sameYear : `${startYear + 1}-${month}`;
 }
 
+/** "ate junho", "até o fim de junho", "hasta junio", "hasta el mes de junio de 2027" na mensagem do usuario. */
+export function monthFromUserText(text, inicio) {
+  const clean = String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().slice(0, 300);
+  const match = clean.match(/\b(?:ate|hasta)\s+(?:(?:o|a|el|la)\s+)?(?:(?:fim|final|fin)\s+(?:de|del)\s+)?(?:(?:mes)\s+(?:de\s+)?)?([a-z]+(?:\s*(?:de\s+|\/)?\d{2,4})?)/);
+  if (!match) return '';
+  try {
+    return parseMonthText(match[1], inicio);
+  } catch {
+    return '';
+  }
+}
+
 export function resolveProjectionRequest(body = {}, currentCompetence) {
   const inicio = body.competencia_inicio || body.competencia || currentCompetence;
   if (!isCompetence(inicio)) throw new ApiError(400, 'INVALID_COMPETENCE', 'Use competencia_inicio no formato AAAA-MM.');
@@ -179,7 +191,10 @@ export function resolveProjectionRequest(body = {}, currentCompetence) {
   const earliest = shiftCompetence(currentCompetence, -PLANNING_AVERAGE_MONTHS);
   if (inicio > lastAllowed || inicio < earliest) throw new ApiError(400, 'INVALID_COMPETENCE', 'competencia_inicio fora do periodo do planejamento.');
   // "ate junho": a IA manda o mes final (competencia_fim) em vez de contar meses.
-  const fim = body.competencia_fim || (body.ate ? parseMonthText(body.ate, inicio) : '');
+  // A mensagem do proprio usuario vale mais que a contagem da IA (que repete chamadas antigas).
+  const fim = body.competencia_fim
+    || (body.ate ? parseMonthText(body.ate, inicio) : '')
+    || monthFromUserText(body.texto_usuario, inicio);
   if (fim !== undefined && fim !== null && fim !== '' && !isCompetence(fim)) throw new ApiError(400, 'INVALID_COMPETENCE', 'Use competencia_fim no formato AAAA-MM.');
   if (fim && fim < inicio) throw new ApiError(400, 'INVALID_COMPETENCE', 'competencia_fim antes de competencia_inicio.');
   let fromEnd = null;
