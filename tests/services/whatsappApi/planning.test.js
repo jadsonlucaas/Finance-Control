@@ -94,6 +94,9 @@ describe('whatsapp-api: planejamento', () => {
     expect(jan.saldo_plano).toBe(700);
     expect(response.body.resposta_usuario).toMatch(/com plano \+R\$ 700,00/);
     expect(response.body.resposta_usuario).toMatch(/cortar R\$ 300,00 em Lazer/);
+    // teto 2500 + compromissos 800 em dez/26
+    expect(response.body.orcamento_total_sugerido).toEqual({ competencia: '2026-12', valor: 3300 });
+    expect(response.body.resposta_usuario).toContain('salva o plano');
   });
 
   it('orcamento total salvo vira o plano (teto = limite - compromissos)', async () => {
@@ -102,6 +105,7 @@ describe('whatsapp-api: planejamento', () => {
     expect(response.body.tem_plano).toBe(true);
     expect(response.body.meses[1].teto_variaveis_plano).toBe(2700);
     expect(response.body.meses[1].saldo_plano).toBe(500);
+    expect(response.body.orcamento_total_sugerido).toBeNull();
   });
 
   it('diagnostico do mes atual: renda, compromissos, media e teto para nao ficar no vermelho', async () => {

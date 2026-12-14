@@ -245,8 +245,14 @@ export function buildProjection({ snapshots = [], budgets = [], currentCompetenc
     tem_plano: temPlano,
     meses,
     totais: { acumulado_sem_ajuste: acumuladoSem, acumulado_plano: acumuladoPlano },
-    meses_sem_resumo: faltando
+    meses_sem_resumo: faltando,
+    orcamento_total_sugerido: null
   };
+  // Simulacao: orcamento total que leva ao plano no primeiro mes aberto (teto + compromissos).
+  const firstOpen = meses.find((month) => !month.realizado && month.teto_variaveis_plano !== null);
+  if (simulated && firstOpen) {
+    result.orcamento_total_sugerido = { competencia: firstOpen.competencia, valor: roundCurrency(firstOpen.teto_variaveis_plano + firstOpen.compromissos) };
+  }
   result.resposta_usuario = projectionText(result, es);
   return result;
 }
@@ -292,6 +298,12 @@ function projectionText(result, es) {
     lines.push(es
       ? `Plan = tu presupuesto total (${formatMoney(planMonth.teto_variaveis_plano)}/mes para variables en ${monthShort(planMonth.competencia, es)}).`
       : `Plano = seu orçamento total (${formatMoney(planMonth.teto_variaveis_plano)}/mês para variáveis em ${monthShort(planMonth.competencia, es)}).`);
+  }
+  if (result.orcamento_total_sugerido) {
+    const sug = result.orcamento_total_sugerido;
+    lines.push(es
+      ? `Para seguir este plan, di "guarda el plan" (presupuesto total de ${formatMoney(sug.valor)}/mes desde ${monthShort(sug.competencia, es)}).`
+      : `Para seguir esse plano, diga "salva o plano" (orçamento total de ${formatMoney(sug.valor)}/mês a partir de ${monthShort(sug.competencia, es)}).`);
   }
   if (!temPlano) {
     lines.push(es
