@@ -137,6 +137,41 @@ export function planningReadRange({ currentCompetence, inicio, meses }) {
   return { from, to };
 }
 
+const MONTH_WORDS = [
+  ['jan', 'janeiro', 'enero', 'ene'],
+  ['fev', 'fevereiro', 'febrero', 'feb'],
+  ['mar', 'marco', 'marzo'],
+  ['abr', 'abril'],
+  ['mai', 'maio', 'mayo', 'may'],
+  ['jun', 'junho', 'junio'],
+  ['jul', 'julho', 'julio'],
+  ['ago', 'agosto'],
+  ['set', 'setembro', 'septiembre', 'sep', 'setiembre'],
+  ['out', 'outubro', 'octubre', 'oct'],
+  ['nov', 'novembro', 'noviembre'],
+  ['dez', 'dezembro', 'diciembre', 'dic']
+];
+
+/**
+ * "junho", "hasta junio", "dezembro de 2027", "jun/27", "2027-06" -> 'AAAA-MM' (a proxima
+ * ocorrencia a partir de `inicio`). A IA so copia a palavra; a conta do mes fica aqui.
+ */
+export function parseMonthText(text, inicio) {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  if (isCompetence(raw)) return raw;
+  const clean = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const words = clean.split(/[^a-z0-9]+/).filter(Boolean);
+  const monthIndex = MONTH_WORDS.findIndex((names) => words.some((word) => names.includes(word)));
+  if (monthIndex < 0) throw new ApiError(400, 'INVALID_MONTH_TEXT', 'Mes final nao reconhecido.');
+  const yearWord = words.find((word) => /^(\d{4}|\d{2})$/.test(word));
+  const month = String(monthIndex + 1).padStart(2, '0');
+  if (yearWord) return `${yearWord.length === 2 ? `20${yearWord}` : yearWord}-${month}`;
+  const [startYear] = inicio.split('-').map(Number);
+  const sameYear = `${startYear}-${month}`;
+  return sameYear >= inicio ? sameYear : `${startYear + 1}-${month}`;
+}
+
 export function resolveProjectionRequest(body = {}, currentCompetence) {
   const inicio = body.competencia_inicio || body.competencia || currentCompetence;
   if (!isCompetence(inicio)) throw new ApiError(400, 'INVALID_COMPETENCE', 'Use competencia_inicio no formato AAAA-MM.');
@@ -144,7 +179,7 @@ export function resolveProjectionRequest(body = {}, currentCompetence) {
   const earliest = shiftCompetence(currentCompetence, -PLANNING_AVERAGE_MONTHS);
   if (inicio > lastAllowed || inicio < earliest) throw new ApiError(400, 'INVALID_COMPETENCE', 'competencia_inicio fora do periodo do planejamento.');
   // "ate junho": a IA manda o mes final (competencia_fim) em vez de contar meses.
-  const fim = body.competencia_fim;
+  const fim = body.competencia_fim || (body.ate ? parseMonthText(body.ate, inicio) : '');
   if (fim !== undefined && fim !== null && fim !== '' && !isCompetence(fim)) throw new ApiError(400, 'INVALID_COMPETENCE', 'Use competencia_fim no formato AAAA-MM.');
   if (fim && fim < inicio) throw new ApiError(400, 'INVALID_COMPETENCE', 'competencia_fim antes de competencia_inicio.');
   let fromEnd = null;

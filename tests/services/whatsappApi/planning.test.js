@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../../services/whatsapp-api/src/app.js';
 import { createMemoryStore } from '../../../services/whatsapp-api/src/memoryStore.js';
 import { createPhoneResolver, parsePhoneLinks } from '../../../services/whatsapp-api/src/phoneLinks.js';
-import { buildProjection, parseCuts, resolveProjectionRequest, variableAverage, snapshotFigures } from '../../../services/whatsapp-api/src/planning.js';
+import { buildProjection, parseCuts, parseMonthText, resolveProjectionRequest, variableAverage, snapshotFigures } from '../../../services/whatsapp-api/src/planning.js';
 
 const API_KEY = 'test-key-123';
 const PHONE = '+55 11 98888 7777';
@@ -65,6 +65,18 @@ describe('planejamento: regras puras', () => {
     expect(resolveProjectionRequest({ competencia_fim: '2027-06' }, '2026-12').meses).toBe(7);
     expect(resolveProjectionRequest({ competencia_fim: '2029-06' }, '2026-12').meses).toBe(12);
     expect(() => resolveProjectionRequest({ competencia_fim: '2026-11' }, '2026-12')).toThrow();
+    expect(resolveProjectionRequest({ ate: 'hasta junio' }, '2026-12').meses).toBe(7);
+  });
+
+  it('mes citado em texto vira competencia (proxima ocorrencia)', () => {
+    expect(parseMonthText('junho', '2026-12')).toBe('2027-06');
+    expect(parseMonthText('Junio', '2026-12')).toBe('2027-06');
+    expect(parseMonthText('dezembro', '2026-12')).toBe('2026-12');
+    expect(parseMonthText('março de 2027', '2026-12')).toBe('2027-03');
+    expect(parseMonthText('jun/27', '2026-12')).toBe('2027-06');
+    expect(parseMonthText('2027-08', '2026-12')).toBe('2027-08');
+    expect(parseMonthText('', '2026-12')).toBe('');
+    expect(() => parseMonthText('semana que vem', '2026-12')).toThrow();
   });
 
   it('sem resumos: pede para abrir o app, sem inventar numeros', () => {
