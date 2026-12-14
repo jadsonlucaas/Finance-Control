@@ -16,6 +16,7 @@ import { createFeedbackService, FEEDBACK_PENDING_PATH } from './feedback.js';
 import { createPreferenceResolver } from './preferences.js';
 import { runWithCurrency } from './money.js';
 import { buildOrcamento, defineBudget } from './budgets.js';
+import { buildDiagnosis, buildProjection, planningReadRange, resolveProjectionRequest } from './planning.js';
 import { currentCompetence } from './dates.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
 import { createNotificationService } from './notificationService.js';
@@ -206,6 +207,23 @@ export function createApp({
         currentCompetence: currentCompetence(now(), prefs.time_zone),
         locale: prefs.locale
       });
+    },
+    // Planejamento: le os resumos mensais que o Dashboard grava (renda real, compromissos, variaveis).
+    'planejamento/diagnostico': async (uid, body, prefs) => {
+      if (typeof store.listMonthlySnapshots !== 'function') throw new ApiError(503, 'PLANNING_NOT_CONFIGURED', 'Planejamento indisponivel.');
+      const current = currentCompetence(now(), prefs.time_zone);
+      const competencia = resolveCompetence(body.competencia, now(), prefs.time_zone);
+      const range = planningReadRange({ currentCompetence: current, inicio: competencia, meses: 1 });
+      const [snapshots, budgets] = await Promise.all([store.listMonthlySnapshots(uid, range), store.listBudgets(uid)]);
+      return buildDiagnosis({ snapshots, budgets, currentCompetence: current, competencia, locale: prefs.locale });
+    },
+    'planejamento/projecao': async (uid, body, prefs) => {
+      if (typeof store.listMonthlySnapshots !== 'function') throw new ApiError(503, 'PLANNING_NOT_CONFIGURED', 'Planejamento indisponivel.');
+      const current = currentCompetence(now(), prefs.time_zone);
+      const request = resolveProjectionRequest(body, current);
+      const range = planningReadRange({ currentCompetence: current, inicio: request.inicio, meses: request.meses });
+      const [snapshots, budgets] = await Promise.all([store.listMonthlySnapshots(uid, range), store.listBudgets(uid)]);
+      return buildProjection({ snapshots, budgets, currentCompetence: current, request, locale: prefs.locale });
     },
     // Vencidas de qualquer epoca vem pela consulta de contas em aberto.
     vencimentos: async (uid, body, prefs) => buildVencimentos(await recordsFrom(uid, currentCompetence(now(), prefs.time_zone)), body, now(), prefs.time_zone),
