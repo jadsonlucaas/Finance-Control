@@ -47,11 +47,41 @@ export const BUDGET_MESSAGES = Object.freeze({
   'Ver detalhes': 'Ver detalle',
   'Lançamentos do mês, do maior para o menor:': 'Movimientos del mes, del mayor al menor:',
   'Nenhum lançamento nesta categoria neste mês.': 'No hay movimientos en esta categoría este mes.',
-  'Nao foi possivel carregar Orcamentos. Tente novamente.': 'No se pudieron cargar los presupuestos. Inténtalo de nuevo.'
+  'Nao foi possivel carregar Orcamentos. Tente novamente.': 'No se pudieron cargar los presupuestos. Inténtalo de nuevo.',
+  // Aba Plano
+  'Limites do mês': 'Límites del mes',
+  'Plano': 'Plan',
+  'Período': 'Periodo',
+  'Quanto sobra (ou falta) em cada mês, com o que você já lançou e a estimativa dos gastos do dia a dia.': 'Cuánto te sobra (o falta) cada mes, con lo que ya apuntaste y la estimación de los gastos del día a día.',
+  'Sem ajuste': 'Sin ajuste',
+  'Com plano': 'Con plan',
+  'Com plano = simulação com o teto que você digitou.': 'Con plan = simulación con el tope que escribiste.',
+  'Com plano = seu orçamento total menos os compromissos do mês.': 'Con plan = tu presupuesto total menos los compromisos del mes.',
+  'Defina um orçamento total (aba Limites do mês) ou simule um teto abaixo para ver o cenário com plano.': 'Define un presupuesto total (pestaña Límites del mes) o simula un tope abajo para ver el escenario con plan.',
+  'Sem histórico de gastos variáveis: a projeção considera só o que já está lançado.': 'Sin historial de gastos variables: la proyección solo considera lo que ya está apuntado.',
+  'Simular um teto': 'Simular un tope',
+  'Quanto você quer gastar por mês com variáveis (mercado, lazer, compras)? O teto só reduz a projeção, nunca aumenta.': '¿Cuánto quieres gastar al mes en variables (súper, ocio, compras)? El tope solo reduce la proyección, nunca la aumenta.',
+  'Teto de gastos variáveis por mês': 'Tope de gastos variables al mes',
+  'Simular': 'Simular',
+  'Salvar como orçamento total': 'Guardar como presupuesto total',
+  'Plano salvo como orçamento total.': 'Plan guardado como presupuesto total.',
+  'Mês a mês': 'Mes a mes',
+  'Variáveis': 'Variables',
+  'Realizado': 'Realizado',
+  'Sem dados': 'Sin datos',
+  'Ainda não há dados para projetar.': 'Todavía no hay datos para proyectar.',
+  'Lance suas entradas e saídas para ver quanto sobra em cada mês.': 'Apunta tus ingresos y gastos para ver cuánto te sobra cada mes.'
 });
 
 export const BUDGET_PATTERNS = Object.freeze([
   [/^Vale a partir de (.+) e se repete nos meses seguintes\. Os meses anteriores não mudam\.$/,
     (_, month) => `Se aplica desde ${translateMonthLabel(month)} y se repite en los meses siguientes. Los meses anteriores no cambian.`],
-  [/^Pago (.+) · A pagar (.+)$/, 'Pagado $1 · Por pagar $2']
+  [/^Pago (.+) · A pagar (.+)$/, 'Pagado $1 · Por pagar $2'],
+  [/^(\d+) meses$/, '$1 meses'],
+  [/^Saldo acumulado até (.+)$/, (_, month) => `Saldo acumulado hasta ${translateMonthLabel(month)}`],
+  [/^O plano guarda (.+) a mais no período\.$/, 'El plan ahorra $1 más en el periodo.'],
+  [/^Gastos variáveis futuros = média dos últimos (\d+) meses fechados \((.+)\/mês\)\.$/, 'Gastos variables futuros = promedio de los últimos $1 meses cerrados ($2/mes).'],
+  [/^Sem meses fechados para a média: os gastos variáveis futuros usam o mês atual \((.+)\/mês\)\.$/, 'Sin meses cerrados para el promedio: los gastos variables futuros usan el mes actual ($1/mes).'],
+  [/^Para seguir essa simulação, o orçamento total fica em (.+) por mês \(teto \+ compromissos\), a partir de (.+)\.$/,
+    (_, amount, month) => `Para seguir esta simulación, el presupuesto total queda en ${amount} al mes (tope + compromisos), desde ${translateMonthLabel(month)}.`]
 ]);
