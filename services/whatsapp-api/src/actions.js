@@ -4,7 +4,7 @@ import { summarizeFinanceRecord } from '../../../src/domain/audit/financeRecordA
 import { ApiError, badRequest } from './errors.js';
 import { DEFAULT_TIME_ZONE, isCompetence, isDate, todayIn } from './dates.js';
 import { formatMoney, parseAmount } from './money.js';
-import { actionConfirmation, actionQuestion, installmentConfirmation, registrationConfirmation } from './confirmationText.js';
+import { actionConfirmation, actionQuestion, batchPayConfirmation, batchPayQuestion, installmentConfirmation, nothingToPay, registrationConfirmation } from './confirmationText.js';
 import { addMonthsClamped, createInstallmentSeries } from '../../../src/domain/installmentSeries.js';
 import { toPublicRecord } from './queries.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
@@ -19,6 +19,8 @@ const SOURCE_CHANNEL = 'future_integration';
 const CREATED_BY_ID = 'whatsapp-api';
 const MAX_TEXT = 140;
 export const MAX_INSTALLMENTS = 120;
+/** Pagamento em lote: no maximo esta quantidade de lancamentos num unico "sim". */
+export const MAX_BATCH_PAY = 50;
 
 function cleanText(value, field) {
   if (value === undefined || value === null) return undefined;
@@ -265,6 +267,10 @@ function buildEditPatch(record, alteracoes, today, lookups = null) {
   return cleaned;
 }
 
+function isBatchPay(dados = {}) {
+  return Array.isArray(dados.lancamento_ids) || (dados.vencimento !== undefined && dados.vencimento !== null && dados.vencimento !== '' && !dados.lancamento_id);
+}
+
 async function loadEditableRecord(store, uid, recordId) {
   const id = String(recordId || '').trim();
   if (!id || id.length > 128 || id.includes('/')) throw badRequest('RECORD_ID_REQUIRED', 'Informe lancamento_id valido.');
@@ -311,6 +317,29 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     const from = shiftCompetence(now().toISOString().slice(0, 7), -11);
     const [references, records] = await Promise.all([store.listReferenceRecords(uid), store.listFinanceRecords(uid, { from })]);
     return { catalog: buildReferenceCatalog(references), paymentMethods: buildPaymentMethods(records), records };
+  }
+
+  // Lote de pagamento: ids explicitos ou todos os lancamentos em aberto de um vencimento.
+  async function loadPayBatch(uid, dados) {
+    let records;
+    if (Array.isArray(dados.lancamento_ids)) {
+      const ids = [...new Set(dados.lancamento_ids.map((id) => String(id || '').trim()).filter(Boolean))];
+      if (!ids.length) throw badRequest('RECORD_ID_REQUIRED', 'Informe lancamento_ids com pelo menos um id.');
+      if (ids.length > MAX_BATCH_PAY) throw badRequest('BATCH_TOO_LARGE', `No maximo ${MAX_BATCH_PAY} lancamentos por vez.`);
+      records = [];
+      for (const id of ids) records.push(await loadEditableRecord(store, uid, id));
+    } else {
+      const due = optionalDate(dados.vencimento, 'vencimento');
+      const all = await store.listFinanceRecords(uid, { from: due.slice(0, 7) });
+      records = all
+        .filter((record) => record.archived !== true && ['saida', 'entrada'].includes(record.type))
+        .filter((record) => (record.due_date || record.occurred_date || '') === due)
+        .sort((a, b) => String(a.description || '').localeCompare(String(b.description || '')));
+      if (records.length > MAX_BATCH_PAY) throw badRequest('BATCH_TOO_LARGE', `Ha ${records.length} lancamentos nesse vencimento; o limite por vez e ${MAX_BATCH_PAY}.`);
+    }
+    const payable = records.filter((record) => record.status !== 'Pago' && record.status !== 'Cancelado');
+    const skipped = records.filter((record) => record.status === 'Pago');
+    return { payable, skipped };
   }
 
   // timeZone: fuso do usuario; define a data de "hoje" do lancamento e do pagamento.
@@ -412,6 +441,23 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       const lookups = acao === 'registrar_despesa' ? await loadLookups(uid) : null;
       pending.record = buildNewRecord(acao, dados, today, nowIso, lookups);
       resumo = `Registrar ${describe(pending.record)}.`;
+    } else if (acao === 'marcar_pago' && isBatchPay(dados)) {
+      // Varios lancamentos num unico "sim" (lista de ids ou todos de um vencimento).
+      // Antes o agente preparava um por um e cada preparar cancelava o anterior.
+      const { payable, skipped } = await loadPayBatch(uid, dados);
+      if (!payable.length) {
+        return { status: 'nada_a_pagar', ignorados: skipped.length, resposta_usuario: nothingToPay(skipped.map(toPublicRecord), prefs.locale) };
+      }
+      const patchFor = (record) => (record.type === 'saida' ? { status: 'Pago', paid_at: today } : { status: 'Pago' });
+      pending.batch = payable.map((record) => {
+        const patch = patchFor(record);
+        const { id: _id, ...rest } = record;
+        assertValidRecord({ ...rest, ...patch, updated_at: nowIso });
+        return { record_id: record.id, base_updated_at: record.updated_at || '', patch };
+      });
+      const total = payable.reduce((sum, record) => sum + Math.abs(Number(record.amount) || 0), 0);
+      resumo = `Marcar como pagos ${payable.length} lancamentos (total ${formatMoney(total)}).`;
+      pending.pergunta = batchPayQuestion(payable.map(toPublicRecord), skipped.map(toPublicRecord), total, prefs.locale);
     } else {
       const record = await loadEditableRecord(store, uid, dados.lancamento_id);
       pending.base_record = record;
@@ -440,11 +486,11 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     }
 
     pending.resumo = resumo;
-    if (['marcar_pago', 'editar', 'excluir'].includes(acao)) {
+    if (['marcar_pago', 'editar', 'excluir'].includes(acao) && !pending.batch) {
       pending.pergunta = actionQuestion(acao, toPublicRecord(pending.base_record), prefs.locale, pending.patch);
       delete pending.base_record;
     }
-    pending.request_fingerprint = fingerprint({ acao, record: pending.record, records: pending.records, record_id: pending.record_id, patch: pending.patch, undo: pending.undo ? pending.undo.ids : undefined });
+    pending.request_fingerprint = fingerprint({ acao, record: pending.record, records: pending.records, record_id: pending.record_id, patch: pending.patch, batch: pending.batch ? pending.batch.map((item) => item.record_id) : undefined, undo: pending.undo ? pending.undo.ids : undefined });
     // Uma acao pendente por vez: a nova substitui as anteriores, entao o "sim" do usuario
     // so pode confirmar o ultimo resumo que ele viu.
     await store.cancelPendingActions(uid, nowIso);
@@ -530,6 +576,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     }
 
     let recordId = pending.record_id;
+    let batchResult = null;
     let before = null;
     let after = null;
     const isCreate = Boolean(pending.record || pending.records);
@@ -565,6 +612,28 @@ export function createActionService({ store, now = () => new Date(), newId = () 
         recordId = await store.createRecord(uid, after, { id: receiptId });
         const stored = reservation.reclaimed ? await store.getRecord(uid, recordId) : null;
         after = { ...(stored || after), id: recordId };
+      } else if (pending.batch) {
+        // Cada lancamento e conferido de novo: mudou depois do resumo, sumiu ou ja foi pago
+        // = fica de fora e aparece na resposta, sem derrubar os outros.
+        batchResult = { paid: [], skipped: [] };
+        for (const item of pending.batch) {
+          const current = await store.getRecord(uid, item.record_id);
+          if (reservation.reclaimed && current && current.correlation_id === pending.correlation_id) {
+            batchResult.paid.push({ ...current, id: item.record_id });
+            continue;
+          }
+          if (!current || current.archived === true || current.status === 'Pago' || (current.updated_at || '') !== item.base_updated_at) {
+            if (current) batchResult.skipped.push({ ...current, id: item.record_id });
+            continue;
+          }
+          const patch = { ...item.patch, updated_at: nowIso, processed_at: nowIso, correlation_id: pending.correlation_id };
+          await store.updateRecord(uid, item.record_id, patch);
+          const updated = { ...current, ...patch, id: item.record_id };
+          batchResult.paid.push(updated);
+          await audit(uid, { pending, operation: 'update', recordId: item.record_id, before: { ...current, id: item.record_id }, after: updated, resultStatus: 'success', resultCode: 'OK', correlationId: pending.correlation_id });
+        }
+        recordId = pending.batch[0].record_id;
+        after = batchResult.paid[0] || batchResult.skipped[0] || { id: recordId };
       } else {
         before = await store.getRecord(uid, pending.record_id);
         const alreadyApplied = reservation.reclaimed && before && before.correlation_id === pending.correlation_id;
@@ -616,6 +685,11 @@ export function createActionService({ store, now = () => new Date(), newId = () 
         ultimo_vencimento: lastRecord.due_date
       };
       result.resposta_usuario = installmentConfirmation(lancamento, result.parcelamento, prefs.locale);
+    } else if (batchResult) {
+      result.pagos = batchResult.paid.length;
+      result.ignorados = batchResult.skipped.length;
+      result.resposta_usuario = batchPayConfirmation(batchResult.paid.map(toPublicRecord), batchResult.skipped.map(toPublicRecord), prefs.locale);
+      result.instrucao = 'Responda ao usuario somente com o texto de resposta_usuario, sem acrescentar nada.';
     } else if (pending.record) result.resposta_usuario = registrationConfirmation(lancamento, prefs.locale);
     else if (['marcar_pago', 'editar', 'excluir'].includes(pending.acao)) {
       result.resposta_usuario = actionConfirmation(pending.acao, lancamento, prefs.locale);
@@ -628,7 +702,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       result_code: 'OK'
     });
     await store.updatePendingAction(uid, pending.id, { status: 'executed', executed_at: nowIso, result });
-    await audit(uid, { pending, operation, recordId, before, after, resultStatus: 'success', resultCode: 'OK', correlationId: pending.correlation_id });
+    if (!batchResult) await audit(uid, { pending, operation, recordId, before, after, resultStatus: 'success', resultCode: 'OK', correlationId: pending.correlation_id });
     return { status: 'executado', replay: false, ...result };
   }
 

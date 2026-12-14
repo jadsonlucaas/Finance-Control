@@ -172,7 +172,7 @@ Regras de cálculo:
 | --- | --- |
 | `registrar_despesa` | `descricao`*, `valor`*, `categoria`*, `forma_pagamento`*, `macro_categoria` (se a categoria existir em mais de uma macro), `data`, `vencimento`, `competencia`, `status` (Em aberto/Pago), `pessoa` |
 | `registrar_receita` | `descricao`*, `valor`*, `categoria`, `data`, `competencia`, `status` (Pago/Pendente), `pessoa` |
-| `marcar_pago` | `lancamento_id`* |
+| `marcar_pago` | `lancamento_id`*, ou em lote: `lancamento_ids` (lista, até 50) ou `vencimento` (AAAA-MM-DD, todos os em aberto do dia); um único "sim" paga todos e a resposta diz quantos foram pagos de verdade |
 | `editar` | `lancamento_id`*, `alteracoes`* com `descricao`, `valor`, `categoria`, `macro_categoria`, `vencimento`, `data`, `competencia`, `status`, `forma_pagamento` ou `pessoa` |
 | `excluir` | `lancamento_id`* (o lançamento é arquivado) |
 
