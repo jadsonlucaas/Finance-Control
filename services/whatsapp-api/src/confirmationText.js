@@ -154,3 +154,55 @@ export function actionConfirmation(acao, publicRecord, locale = 'pt-BR') {
   if (acao === 'editar') return es ? `✅ Actualizado: ${item}` : `✅ Alterado: ${item}`;
   return es ? `🗑️ Borrado: ${item}` : `🗑️ Excluído: ${item}`;
 }
+
+const BATCH_LIST_LIMIT = 10;
+
+function batchLines(records, es) {
+  const lines = records.slice(0, BATCH_LIST_LIMIT).map((record) => `• ${shortRecord({ ...record, status: '' }, es)}`);
+  const rest = records.length - BATCH_LIST_LIMIT;
+  if (rest > 0) lines.push(es ? `• y ${rest} más` : `• e mais ${rest}`);
+  return lines.join('\n');
+}
+
+function sumOf(records) {
+  return records.reduce((sum, record) => sum + Math.abs(Number(record.valor) || 0), 0);
+}
+
+/** Pergunta do pagamento em lote: quantidade, total e a lista (ate 10 itens). */
+export function batchPayQuestion(payable, skipped = [], total = sumOf(payable), locale = 'pt-BR') {
+  const es = isEs(locale);
+  const count = payable.length;
+  const head = es
+    ? `¿Marco como pagados ${count} ${count === 1 ? 'gasto' : 'gastos'} (total ${formatMoney(total)})?`
+    : `Marco como pagos ${count} ${count === 1 ? 'lançamento' : 'lançamentos'} (total ${formatMoney(total)})?`;
+  const note = skipped.length
+    ? (es ? `\n\n${skipped.length} ya estaba${skipped.length === 1 ? '' : 'n'} pagado${skipped.length === 1 ? '' : 's'}.` : `\n\n${skipped.length} já estava${skipped.length === 1 ? '' : 'm'} pago${skipped.length === 1 ? '' : 's'}.`)
+    : '';
+  return `${head}\n${batchLines(payable, es)}${note}\n\n${es ? 'Responde *sí* o *no*.' : 'Responda *sim* ou *não*.'}`;
+}
+
+/** Resultado do pagamento em lote, so com o que de fato foi gravado. */
+export function batchPayConfirmation(paid, skipped = [], locale = 'pt-BR') {
+  const es = isEs(locale);
+  const parts = [];
+  if (paid.length) {
+    parts.push(es
+      ? `✅ ${paid.length} marcado${paid.length === 1 ? '' : 's'} como pagado${paid.length === 1 ? '' : 's'} (total ${formatMoney(sumOf(paid))}):\n${batchLines(paid, es)}`
+      : `✅ ${paid.length} marcado${paid.length === 1 ? '' : 's'} como pago${paid.length === 1 ? '' : 's'} (total ${formatMoney(sumOf(paid))}):\n${batchLines(paid, es)}`);
+  } else {
+    parts.push(es ? 'No marqué nada como pagado.' : 'Nada foi marcado como pago.');
+  }
+  if (skipped.length) {
+    parts.push(es
+      ? `${skipped.length} no ${skipped.length === 1 ? 'cambió' : 'cambiaron'} (ya pagado o modificado después del resumen):\n${batchLines(skipped, es)}`
+      : `${skipped.length} ficou de fora (já pago ou alterado depois do resumo):\n${batchLines(skipped, es)}`);
+  }
+  return parts.join('\n\n');
+}
+
+/** Nada em aberto no lote pedido. */
+export function nothingToPay(skipped = [], locale = 'pt-BR') {
+  const es = isEs(locale);
+  if (skipped.length) return es ? `No hay nada pendiente: ${skipped.length} ya ${skipped.length === 1 ? 'estaba pagado' : 'estaban pagados'}.` : `Não há nada em aberto: ${skipped.length} já ${skipped.length === 1 ? 'estava pago' : 'estavam pagos'}.`;
+  return es ? 'No encontré gastos pendientes con ese vencimiento.' : 'Não encontrei lançamentos em aberto com esse vencimento.';
+}
