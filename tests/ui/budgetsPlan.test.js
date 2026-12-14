@@ -1,0 +1,193 @@
+import { describe, expect, it, vi } from 'vitest';
+import { installBudgetsUi, renderBudgetsView } from '../../src/ui/budgets/budgetsUi.js';
+import { buildPlanSnapshots, parsePlanAmount, projectPlan, renderPlanView } from '../../src/ui/budgets/planCard.js';
+import { computeProjection } from '../../src/domain/planning.js';
+import { buildProjection } from '../../services/whatsapp-api/src/planning.js';
+import { ES_ES } from '../../src/i18n/es-ES.js';
+
+function translateText(text) {
+  if (ES_ES.messages[text]) return ES_ES.messages[text];
+  const found = ES_ES.patterns.find(([regex]) => regex.test(text));
+  return found ? text.replace(found[0], found[1]) : text;
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const CURRENT = '2026-12';
+
+// Mes ficticio: renda 5000, fixa 1000, variavel conforme o mes (sem dados reais).
+const VARIABLE = { '2026-09': 1800, '2026-10': 2000, '2026-11': 2200, '2026-12': 500 };
+function monthModel(month) {
+  return {
+    incomes: [{ amount: 5000 }],
+    expenses: [
+      { status: 'Em aberto', amount: 1000, macro_category: 'FIXO', category_name: 'Aluguel' },
+      ...(VARIABLE[month] ? [{ status: 'Pago', amount: VARIABLE[month], category_name: 'Mercado' }] : [])
+    ]
+  };
+}
+
+describe('plano: calculo compartilhado', () => {
+  const snapshots = buildPlanSnapshots({ getMonthModel: monthModel, uid: 'alice', currentCompetence: CURRENT });
+
+  it('monta os resumos da janela do planejamento a partir do Dashboard', () => {
+    expect(snapshots).toHaveLength(16);
+    expect(snapshots[0].competence).toBe('2026-09');
+    expect(buildPlanSnapshots({ getMonthModel: () => null, currentCompetence: CURRENT })).toBeNull();
+    // Sem usuario ainda (antes do login) nao quebra.
+    expect(buildPlanSnapshots({ getMonthModel: monthModel, uid: '', currentCompetence: CURRENT })).toHaveLength(16);
+  });
+
+  it('a tela e o WhatsApp dao os mesmos numeros', () => {
+    const request = { inicio: CURRENT, meses: 6, teto_variaveis: 1500, cortes: [] };
+    const screen = projectPlan({ snapshots, budgets: [], currentCompetence: CURRENT, months: 6, ceiling: 1500 });
+    const whatsapp = buildProjection({ snapshots, budgets: [], currentCompetence: CURRENT, request });
+    expect(screen.meses).toEqual(whatsapp.meses);
+    expect(screen.totais).toEqual(whatsapp.totais);
+    expect(screen).toEqual(computeProjection({ snapshots, budgets: [], currentCompetence: CURRENT, request }));
+  });
+
+  it('sem ajuste usa a media; teto so corta; orcamento total sugerido = teto + compromissos', () => {
+    const result = projectPlan({ snapshots, budgets: [], currentCompetence: CURRENT, months: 6, ceiling: 1500 });
+    expect(result.media_variaveis.valor).toBe(2000);
+    expect(result.meses[0].saldo_sem_ajuste).toBe(2000);
+    expect(result.meses[0].saldo_plano).toBe(2500);
+    expect(result.orcamento_total_sugerido).toEqual({ competencia: CURRENT, valor: 2500 });
+    const high = projectPlan({ snapshots, budgets: [], currentCompetence: CURRENT, months: 6, ceiling: 9000 });
+    expect(high.totais.acumulado_plano).toBe(high.totais.acumulado_sem_ajuste);
+  });
+
+  it('periodo aceito: 3, 6 ou 12 meses (outro valor volta para 6)', () => {
+    expect(projectPlan({ snapshots, currentCompetence: CURRENT, months: 12 }).meses).toHaveLength(12);
+    expect(projectPlan({ snapshots, currentCompetence: CURRENT, months: 99 }).meses).toHaveLength(6);
+  });
+
+  it('valor do teto: aceita 1.234,56 e 1234.5; recusa texto', () => {
+    expect(parsePlanAmount('1.234,56')).toBe(1234.56);
+    expect(parsePlanAmount('1234.5')).toBe(1234.5);
+    expect(parsePlanAmount('1.500')).toBe(1500);
+    expect(parsePlanAmount('€ 3.000')).toBe(3000);
+    expect(parsePlanAmount('')).toBeNull();
+    expect(Number.isNaN(parsePlanAmount('abc'))).toBe(true);
+  });
+});
+
+describe('plano: render', () => {
+  const snapshots = buildPlanSnapshots({ getMonthModel: monthModel, uid: 'alice', currentCompetence: CURRENT });
+
+  it('troca entre Limites do mes e Plano', () => {
+    const limits = renderBudgetsView({ competence: CURRENT, records: [], budgets: [], form: {} });
+    expect(limits).toContain('data-budget-view="plano"');
+    expect(limits).toContain('aria-selected="true" data-budget-view="limites"');
+    expect(limits).toContain('id="budget-month"');
+    const result = projectPlan({ snapshots, budgets: [], currentCompetence: CURRENT });
+    const plan = renderBudgetsView({ competence: CURRENT, view: 'plano', plan: { months: 6 }, planResult: result });
+    expect(plan).toContain('aria-selected="true" data-budget-view="plano"');
+    expect(plan).not.toContain('id="budget-month"');
+    expect(plan).toContain('data-plan-view');
+  });
+
+  it('sem orcamento total mostra so o cenario sem ajuste e convida a simular', () => {
+    const result = projectPlan({ snapshots, budgets: [], currentCompetence: CURRENT });
+    const html = renderPlanView({ plan: { months: 6 }, result });
+    expect(html.match(/data-plan-month=/g)).toHaveLength(6);
+    expect(html).toContain('Defina um orçamento total');
+    expect(html).not.toContain('data-plan-save');
+  });
+
+  it('com simulacao mostra os dois cenarios e o botao de salvar', () => {
+    const result = projectPlan({ snapshots, budgets: [], currentCompetence: CURRENT, ceiling: 1500 });
+    const html = renderPlanView({ plan: { months: 6, ceiling: 1500, ceilingInput: '1500' }, result });
+    expect(html).toContain('Com plano = simulação');
+    expect(html).toContain('data-plan-save');
+    expect(html).toContain('data-plan-clear');
+    expect(html).toContain('O plano guarda');
+  });
+
+  it('estados: carregando e sem dados', () => {
+    expect(renderPlanView({ plan: {}, unavailable: true })).toContain('aria-busy="true"');
+    expect(renderPlanView({ plan: {}, result: { status: 'sem_resumo' } })).toContain('Ainda não há dados para projetar.');
+  });
+
+  it('tem traducao para espanhol', () => {
+    ['Plano', 'Limites do mês', 'Sem ajuste', 'Com plano', 'Simular um teto', 'Salvar como orçamento total', 'Mês a mês']
+      .forEach((text) => expect(ES_ES.messages[text]).toBeTruthy());
+    expect(translateText('Saldo acumulado até jun/2027')).toBe('Saldo acumulado hasta jun/2027');
+    expect(translateText('O plano guarda 1.000,00 € a mais no período.')).toBe('El plan ahorra 1.000,00 € más en el periodo.');
+    expect(translateText('Para seguir essa simulação, o orçamento total fica em 2.500,00 € por mês (teto + compromissos), a partir de dez/2026.'))
+      .toBe('Para seguir esta simulación, el presupuesto total queda en 2.500,00 € al mes (tope + compromisos), desde dic/2026.');
+  });
+});
+
+function fakeWindow() {
+  const listeners = {};
+  const windowListeners = {};
+  const view = { classList: { contains: () => false }, innerHTML: '' };
+  const inputs = { 'plan-ceiling': { value: '' } };
+  const documentRef = {
+    getElementById: (id) => (id === 'view-orcamentos' ? view : (inputs[id] || null)),
+    querySelector: () => null,
+    addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); }
+  };
+  const target = { document: documentRef, financeApp: {}, allRecords: [], addEventListener: (type, fn) => { (windowListeners[type] ||= []).push(fn); } };
+  const form = { querySelector: (selector) => inputs[selector.slice(1)] };
+  return {
+    target,
+    view,
+    inputs,
+    emitWindow: (type) => (windowListeners[type] || []).forEach((fn) => fn({})),
+    submitPlan: () => (listeners.submit || []).forEach((fn) => fn({ target: { closest: (sel) => (sel === '[data-plan-form]' ? form : null) }, preventDefault: vi.fn() })),
+    click: (attrs) => (listeners.click || []).forEach((fn) => fn({ target: { closest: () => ({ hasAttribute: (name) => name in attrs, getAttribute: (name) => attrs[name] }) } })),
+    change: (id, value) => (listeners.change || []).forEach((fn) => fn({ target: { id, value } }))
+  };
+}
+
+describe('plano: interacao', () => {
+  function setup() {
+    const fake = fakeWindow();
+    let listener;
+    const service = {
+      subscribeBudgets: vi.fn((uid, onChange) => { listener = onChange; return vi.fn(); }),
+      saveBudgetLimit: vi.fn(async () => ({})),
+      deleteBudget: vi.fn()
+    };
+    const getMonthModel = vi.fn(monthModel);
+    const api = installBudgetsUi(fake.target, { getService: () => service, getUid: () => 'alice', getMonthModel, getCurrentCompetence: () => CURRENT });
+    fake.target.renderOrcamentos();
+    listener([]);
+    return { ...fake, service, api, getMonthModel };
+  }
+
+  it('abre o Plano, simula um teto e salva como orcamento total', async () => {
+    const { view, click, inputs, submitPlan, service } = setup();
+    click({ 'data-budget-view': 'plano' });
+    expect(view.innerHTML).toContain('data-plan-view');
+    inputs['plan-ceiling'].value = '1.500';
+    submitPlan();
+    expect(view.innerHTML).toContain('data-plan-save');
+    click({ 'data-plan-save': '' });
+    await flush();
+    expect(service.saveBudgetLimit).toHaveBeenCalledWith('alice', { scope: 'total', category_name: '', competence: CURRENT, amount: 2500 });
+    expect(view.innerHTML).toContain('Plano salvo como orçamento total.');
+    expect(view.innerHTML).not.toContain('data-plan-save');
+  });
+
+  it('teto invalido mostra erro e nao simula', () => {
+    const { view, click, inputs, submitPlan } = setup();
+    click({ 'data-budget-view': 'plano' });
+    inputs['plan-ceiling'].value = 'abc';
+    submitPlan();
+    expect(view.innerHTML).toContain('Informe um valor válido');
+    expect(view.innerHTML).not.toContain('data-plan-save');
+  });
+
+  it('troca o periodo e reaproveita os resumos ate os lancamentos mudarem', () => {
+    const { view, click, change, getMonthModel, emitWindow } = setup();
+    click({ 'data-budget-view': 'plano' });
+    const calls = getMonthModel.mock.calls.length;
+    change('plan-months', '12');
+    expect(view.innerHTML.match(/data-plan-month=/g)).toHaveLength(12);
+    expect(getMonthModel.mock.calls.length).toBe(calls);
+    emitWindow('financeRecordsChanged');
+    expect(getMonthModel.mock.calls.length).toBeGreaterThan(calls);
+  });
+});

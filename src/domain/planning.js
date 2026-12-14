@@ -1,0 +1,166 @@
+/**
+ * Planejamento: projecao mes a mes a partir dos resumos mensais (monthly_snapshots).
+ *
+ * Calculo puro, usado pelo WhatsApp (services/whatsapp-api/src/planning.js) e pela
+ * tela Plano do Dashboard (src/ui/budgets/planCard.js), para os dois mostrarem os
+ * mesmos numeros.
+ *
+ * - Mes passado: realizado (o que foi lancado).
+ * - Mes atual e futuros, cenario "sem ajuste": o maior entre o lancado e a media de
+ *   gastos variaveis dos ultimos 3 meses fechados.
+ * - Cenario "com plano": variaveis limitados ao teto (orcamento total menos
+ *   compromissos, ou um teto simulado), menos cortes. O teto so corta: nunca aumenta
+ *   a estimativa.
+ */
+import { limitForCompetence, normalizeBudget, TOTAL_BUDGET_ID } from './budgets.js';
+import { shiftCompetence } from '../core/recordsHistoryWindow.js';
+import { roundCurrency } from '../core/money.js';
+
+export const PLANNING_AVERAGE_MONTHS = 3;
+
+function num(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** Numeros de um resumo mensal; compromissos = fixas + parcelas + regras percentuais. */
+export function snapshotFigures(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const entradas = snapshot.entradas || {};
+  const saidas = snapshot.saidas || {};
+  const compromissos = roundCurrency(num(saidas.fixas) + num(saidas.parcelas) + num(saidas.regras_percentuais));
+  return {
+    competencia: snapshot.competence,
+    entradas: roundCurrency(num(entradas.total)),
+    salario_bruto: roundCurrency(num(entradas.salario_bruto)),
+    horas_extras: roundCurrency(num(entradas.horas_extras)),
+    saidas: roundCurrency(num(saidas.total)),
+    pagas: roundCurrency(num(saidas.pagas)),
+    em_aberto: roundCurrency(num(saidas.em_aberto)),
+    fixas: roundCurrency(num(saidas.fixas)),
+    parcelas: roundCurrency(num(saidas.parcelas)),
+    regras_percentuais: roundCurrency(num(saidas.regras_percentuais)),
+    variaveis: roundCurrency(num(saidas.variaveis)),
+    compromissos,
+    categorias: Array.isArray(snapshot.categorias) ? snapshot.categorias : [],
+    calculado_em: typeof snapshot.calculated_at === 'string' ? snapshot.calculated_at : ''
+  };
+}
+
+/** Media dos gastos variaveis dos ultimos meses fechados (antes do mes atual) que tem resumo. */
+export function variableAverage(byMonth, currentCompetence, months = PLANNING_AVERAGE_MONTHS) {
+  const used = [];
+  for (let back = 1; back <= months; back += 1) {
+    const figures = byMonth.get(shiftCompetence(currentCompetence, -back));
+    if (figures) used.push(figures);
+  }
+  if (!used.length) {
+    const current = byMonth.get(currentCompetence);
+    return { valor: current ? current.variaveis : 0, meses: [], base: current ? 'mes_atual' : 'sem_dados' };
+  }
+  return {
+    valor: roundCurrency(used.reduce((sum, item) => sum + item.variaveis, 0) / used.length),
+    meses: used.map((item) => item.competencia).sort(),
+    base: 'media'
+  };
+}
+
+/** Limite do orcamento total no mes (ou null sem orcamento total). */
+export function totalBudgetLimit(budgets, competence) {
+  const raw = (budgets || []).find((budget) => budget?.id === TOTAL_BUDGET_ID || budget?.scope === 'total');
+  const budget = raw ? normalizeBudget(raw, raw.id) : null;
+  if (!budget) return null;
+  const limit = limitForCompetence(budget, competence);
+  return Number.isFinite(limit) && limit > 0 ? limit : null;
+}
+
+/**
+ * Projecao mes a mes.
+ * @param request { inicio: 'AAAA-MM', meses: n, teto_variaveis: number|null, cortes: [{categoria, valor}] }
+ * @returns resultado sem texto (status 'sem_resumo' quando nao ha nenhum resumo).
+ */
+export function computeProjection({ snapshots = [], budgets = [], currentCompetence, request }) {
+  const byMonth = new Map(snapshots.map(snapshotFigures).filter(Boolean).map((item) => [item.competencia, item]));
+  if (!byMonth.size) return { status: 'sem_resumo' };
+
+  const tetoSimulado = request.teto_variaveis ?? null;
+  const media = variableAverage(byMonth, currentCompetence);
+  const cortes = request.cortes || [];
+  const totalCortes = roundCurrency(cortes.reduce((sum, item) => sum + item.valor, 0));
+  const simulated = tetoSimulado !== null || cortes.length > 0;
+
+  const meses = [];
+  let acumuladoSem = 0;
+  let acumuladoPlano = 0;
+  let temPlano = false;
+  const faltando = [];
+  for (let index = 0; index < request.meses; index += 1) {
+    const competencia = shiftCompetence(request.inicio, index);
+    const figures = byMonth.get(competencia);
+    if (!figures) faltando.push(competencia);
+    const base = figures || snapshotFigures({ competence: competencia });
+    const passado = competencia < currentCompetence;
+    const variaveisSem = passado ? base.variaveis : Math.max(base.variaveis, media.valor);
+
+    let teto = null;
+    let origem = '';
+    if (!passado) {
+      if (tetoSimulado !== null) {
+        teto = tetoSimulado;
+        origem = 'simulacao';
+      } else {
+        const limit = totalBudgetLimit(budgets, competencia);
+        if (limit !== null) {
+          teto = Math.max(limit - base.compromissos, 0);
+          origem = 'orcamento_total';
+        } else if (cortes.length) {
+          teto = media.valor;
+          origem = 'media';
+        }
+      }
+      if (teto !== null) teto = roundCurrency(Math.max(teto - totalCortes, 0));
+    }
+    // Teto so corta: se a estimativa ja e menor que o teto, o plano nao aumenta o gasto.
+    const variaveisPlano = teto === null ? variaveisSem : Math.max(base.variaveis, Math.min(variaveisSem, teto));
+    if (teto !== null) temPlano = true;
+
+    const saldoSem = roundCurrency(base.entradas - base.compromissos - variaveisSem);
+    const saldoPlano = roundCurrency(base.entradas - base.compromissos - variaveisPlano);
+    acumuladoSem = roundCurrency(acumuladoSem + saldoSem);
+    acumuladoPlano = roundCurrency(acumuladoPlano + saldoPlano);
+    meses.push({
+      competencia,
+      realizado: passado,
+      sem_resumo: !figures,
+      entradas: base.entradas,
+      compromissos: base.compromissos,
+      variaveis_lancadas: base.variaveis,
+      variaveis_sem_ajuste: roundCurrency(variaveisSem),
+      teto_variaveis_plano: teto,
+      origem_teto: origem,
+      variaveis_plano: roundCurrency(variaveisPlano),
+      saldo_sem_ajuste: saldoSem,
+      saldo_plano: saldoPlano,
+      acumulado_sem_ajuste: acumuladoSem,
+      acumulado_plano: acumuladoPlano
+    });
+  }
+
+  const result = {
+    status: 'ok',
+    periodo: { inicio: request.inicio, fim: meses.at(-1).competencia, meses: meses.length },
+    simulacao: simulated ? { teto_variaveis: tetoSimulado, cortes } : null,
+    media_variaveis: media,
+    tem_plano: temPlano,
+    meses,
+    totais: { acumulado_sem_ajuste: acumuladoSem, acumulado_plano: acumuladoPlano },
+    meses_sem_resumo: faltando,
+    orcamento_total_sugerido: null
+  };
+  // Simulacao: orcamento total que leva ao plano no primeiro mes aberto (teto + compromissos).
+  const firstOpen = meses.find((month) => !month.realizado && month.teto_variaveis_plano !== null);
+  if (simulated && firstOpen) {
+    result.orcamento_total_sugerido = { competencia: firstOpen.competencia, valor: roundCurrency(firstOpen.teto_variaveis_plano + firstOpen.compromissos) };
+  }
+  return result;
+}

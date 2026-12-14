@@ -8,6 +8,8 @@
  * Os orcamentos sao escutados em tempo real (budgetsSdk.subscribeBudgets) e os
  * lancamentos vem de window.allRecords, que o app ja mantem em tempo real. Assim, o
  * que muda em outra aba ou pelo WhatsApp aparece aqui sem recarregar.
+ *
+ * Aba "Plano" (planCard.js): projecao dos proximos meses, mesmo calculo do WhatsApp.
  */
 import {
   BUDGET_SCOPES,
@@ -20,9 +22,11 @@ import {
 import { currentCompetenceKey } from '../../core/dates.js';
 import { formatCurrency } from '../../core/formatters.js';
 import { formatCompetenceLabel } from '../../core/i18n.js';
+import { buildPlanSnapshots, parsePlanAmount, PLAN_DEFAULT_MONTHS, PLAN_MONTH_OPTIONS, projectPlan, renderPlanView } from './planCard.js';
 
 export const BUDGETS_TAB = 'orcamentos';
 const TOTAL_OPTION = '__total__';
+export const BUDGET_VIEWS = Object.freeze({ LIMITS: 'limites', PLAN: 'plano' });
 
 const BUTTON = 'text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed';
 
@@ -234,19 +238,34 @@ function formCard({ competence, categories, form, saving, message }) {
     </form>`;
 }
 
+function viewSwitch(active) {
+  const item = (view, label) => {
+    const selected = view === active;
+    return `<button type="button" role="tab" aria-selected="${selected}" data-budget-view="${view}" class="${BUTTON} ${selected ? 'bg-accent text-bg' : 'text-textSecondary hover:text-textPrimary'}">${label}</button>`;
+  };
+  return `
+    <div class="inline-flex gap-1 rounded-xl bg-surfaceLight/60 p-1 mb-4" role="tablist" aria-label="Orçamentos">
+      ${item(BUDGET_VIEWS.LIMITS, 'Limites do mês')}
+      ${item(BUDGET_VIEWS.PLAN, 'Plano')}
+    </div>`;
+}
+
 /** HTML completo da tela a partir do estado. Funcao pura (testavel). */
 export function renderBudgetsView(state = {}) {
   const competence = state.competence;
+  const isPlan = state.view === BUDGET_VIEWS.PLAN;
+  const monthInput = isPlan ? '' : `
+      <label class="text-xs text-textSecondary">Mês
+        <input id="budget-month" type="month" value="${escapeHtml(competence)}" class="mt-1 block bg-surfaceLight border border-surfaceLight rounded-lg px-3 py-2 text-sm text-textPrimary">
+      </label>`;
   const header = `
     <div class="flex items-end justify-between gap-3 flex-wrap mb-4">
       <div>
         <h2 class="text-xl font-bold mb-1">Orçamentos</h2>
         <p class="text-sm text-textSecondary">Defina quanto quer gastar por mês e acompanhe o quanto já usou.</p>
-      </div>
-      <label class="text-xs text-textSecondary">Mês
-        <input id="budget-month" type="month" value="${escapeHtml(competence)}" class="mt-1 block bg-surfaceLight border border-surfaceLight rounded-lg px-3 py-2 text-sm text-textPrimary">
-      </label>
-    </div>`;
+      </div>${monthInput}
+    </div>
+    ${viewSwitch(isPlan ? BUDGET_VIEWS.PLAN : BUDGET_VIEWS.LIMITS)}`;
 
   if (state.loading) {
     return `${header}
@@ -262,6 +281,9 @@ export function renderBudgetsView(state = {}) {
         <p class="text-xs text-textSecondary mt-1">Verifique sua conexão e tente de novo.</p>
         <button type="button" data-budget-retry class="${BUTTON} mt-3 bg-surfaceLight text-textPrimary">Tentar de novo</button>
       </div>`;
+  }
+  if (isPlan) {
+    return `${header}${renderPlanView({ plan: state.plan, result: state.planResult, saving: state.saving, unavailable: state.planUnavailable })}`;
   }
 
   const status = buildBudgetStatus(state.records || [], state.budgets || [], competence);
@@ -309,6 +331,8 @@ export function installBudgetsUi(target = globalThis, options = {}) {
   const getService = options.getService || (() => target.budgetsSdk);
   const getUid = options.getUid || (() => target.authSdk?.getCurrentUser?.()?.uid || '');
   const getRecords = options.getRecords || (() => (Array.isArray(target.allRecords) ? target.allRecords : []));
+  const getMonthModel = options.getMonthModel || ((month) => target.getDashboardUnfilteredMonthModel?.(month) || null);
+  const getCurrentCompetence = options.getCurrentCompetence || (() => currentCompetenceKey());
 
   const state = {
     competence: currentCompetenceKey(),
@@ -319,9 +343,13 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     message: null,
     pendingDelete: '',
     detailId: '',
-    form: { target: '', amount: '', editing: false }
+    form: { target: '', amount: '', editing: false },
+    view: BUDGET_VIEWS.LIMITS,
+    plan: { months: PLAN_DEFAULT_MONTHS, ceiling: null, ceilingInput: '', message: null }
   };
   let subscription = null;
+  // Resumos dos meses: recalculados so quando os lancamentos mudam (custa ~15 meses de calculo).
+  let planSnapshots = null;
 
   const view = () => documentRef.getElementById('view-orcamentos');
   const isVisible = () => {
@@ -329,12 +357,60 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     return Boolean(el && !el.classList?.contains?.('hidden'));
   };
 
+  function planState() {
+    if (state.view !== BUDGET_VIEWS.PLAN) return {};
+    const currentCompetence = getCurrentCompetence();
+    if (!planSnapshots) {
+      try {
+        planSnapshots = buildPlanSnapshots({ getMonthModel, uid: getUid(), currentCompetence });
+      } catch (error) {
+        planSnapshots = null;
+        target.financeApp?.resilience?.errorReporter?.report?.({ error, operation: 'budgets_plan_projection' });
+      }
+    }
+    if (!planSnapshots) return { planUnavailable: true, planResult: null };
+    const planResult = projectPlan({ snapshots: planSnapshots, budgets: state.budgets, currentCompetence, months: state.plan.months, ceiling: state.plan.ceiling });
+    return { planUnavailable: false, planResult };
+  }
+
   function paint() {
     const el = view();
     if (!el) return;
     const records = getRecords();
-    el.innerHTML = renderBudgetsView({ ...state, records, categories: collectCategoryNames(records) });
+    el.innerHTML = renderBudgetsView({ ...state, ...planState(), records, categories: collectCategoryNames(records) });
     target.lucide?.createIcons?.();
+  }
+
+  function simulate(formElement) {
+    const raw = formElement.querySelector?.('#plan-ceiling')?.value || '';
+    const amount = parsePlanAmount(raw);
+    if (amount === null || !Number.isFinite(amount)) {
+      state.plan = { ...state.plan, ceilingInput: raw, message: { type: 'error', text: errorText({ message: 'INVALID_AMOUNT' }) } };
+      return paint();
+    }
+    state.plan = { ...state.plan, ceiling: amount, ceilingInput: raw, message: null };
+    paint();
+  }
+
+  async function savePlan() {
+    const uid = getUid();
+    const service = getService();
+    const { planResult } = planState();
+    const suggestion = planResult?.orcamento_total_sugerido;
+    if (!uid || !service || !suggestion) return;
+    state.saving = true;
+    paint();
+    try {
+      await service.saveBudgetLimit(uid, { scope: BUDGET_SCOPES.TOTAL, category_name: '', competence: suggestion.competencia, amount: suggestion.valor });
+      // Salvo: o orcamento total passa a ser o plano; a simulacao sai de cena.
+      state.plan = { ...state.plan, ceiling: null, ceilingInput: '', message: { type: 'success', text: 'Plano salvo como orçamento total.' } };
+    } catch (error) {
+      state.plan = { ...state.plan, message: { type: 'error', text: errorText(error) } };
+      target.financeApp?.resilience?.errorReporter?.report?.({ error, operation: 'budgets_plan_save' });
+    } finally {
+      state.saving = false;
+      paint();
+    }
   }
 
   function ensureSubscription() {
@@ -450,6 +526,12 @@ export function installBudgetsUi(target = globalThis, options = {}) {
   }
 
   documentRef.addEventListener('submit', (event) => {
+    const planForm = event.target?.closest?.('[data-plan-form]');
+    if (planForm) {
+      event.preventDefault();
+      simulate(planForm);
+      return;
+    }
     const form = event.target?.closest?.('[data-budget-form]');
     if (!form) return;
     event.preventDefault();
@@ -457,6 +539,14 @@ export function installBudgetsUi(target = globalThis, options = {}) {
   });
 
   documentRef.addEventListener('change', (event) => {
+    if (event.target?.id === 'plan-months') {
+      const months = Number(event.target.value);
+      if (!PLAN_MONTH_OPTIONS.includes(months)) return;
+      state.plan = { ...state.plan, months, message: null };
+      paint();
+      documentRef.getElementById('plan-months')?.focus?.();
+      return;
+    }
     if (event.target?.id !== 'budget-month') return;
     const value = event.target.value;
     if (!isBudgetCompetence(value)) return;
@@ -473,9 +563,23 @@ export function installBudgetsUi(target = globalThis, options = {}) {
       closeDetail();
       return;
     }
-    const el = event.target?.closest?.('[data-budget-detail],[data-budget-detail-close],[data-budget-edit],[data-budget-delete],[data-budget-delete-confirm],[data-budget-delete-cancel],[data-budget-retry]');
+    const el = event.target?.closest?.('[data-budget-view],[data-plan-clear],[data-plan-save],[data-budget-detail],[data-budget-detail-close],[data-budget-edit],[data-budget-delete],[data-budget-delete-confirm],[data-budget-delete-cancel],[data-budget-retry]');
     if (!el) return;
-    if (el.hasAttribute('data-budget-detail-close')) {
+    if (el.hasAttribute('data-budget-view')) {
+      const next = el.getAttribute('data-budget-view') === BUDGET_VIEWS.PLAN ? BUDGET_VIEWS.PLAN : BUDGET_VIEWS.LIMITS;
+      if (next === state.view) return;
+      state.view = next;
+      state.pendingDelete = '';
+      state.detailId = '';
+      state.message = null;
+      paint();
+      documentRef.querySelector?.(`[data-budget-view="${next}"]`)?.focus?.();
+    } else if (el.hasAttribute('data-plan-clear')) {
+      state.plan = { ...state.plan, ceiling: null, ceilingInput: '', message: null };
+      paint();
+    } else if (el.hasAttribute('data-plan-save')) {
+      savePlan();
+    } else if (el.hasAttribute('data-budget-detail-close')) {
       closeDetail();
     } else if (el.hasAttribute('data-budget-detail')) {
       state.detailId = el.getAttribute('data-budget-detail');
@@ -505,6 +609,8 @@ export function installBudgetsUi(target = globalThis, options = {}) {
       subscription = null;
       state.budgets = [];
       state.loading = true;
+      planSnapshots = null;
+      state.plan = { months: PLAN_DEFAULT_MONTHS, ceiling: null, ceilingInput: '', message: null };
     }
     // Aberta direto em #/orcamentos (F5): a tela desenhou antes do login e ficava no
     // esqueleto para sempre. Com o usuario conhecido, comeca a escutar e redesenha.
@@ -512,6 +618,7 @@ export function installBudgetsUi(target = globalThis, options = {}) {
   });
   // Lancamentos mudaram (WhatsApp, outra aba): o gasto de cada limite muda junto.
   target.addEventListener?.('financeRecordsChanged', () => {
+    planSnapshots = null;
     if (isVisible() && !state.loading) paint();
   });
 
