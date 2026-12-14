@@ -9,7 +9,7 @@ O texto para o usuário fica em `public/legal/privacidade.html` (seção 5). Se 
 | Sistema | Dado | Prazo | Limpeza | Exclusão de conta | Exportação |
 |---|---|---|---|---|---|
 | Firebase Auth | e-mail, senha (hash do Google) | enquanto a conta existir | — | apagado | e-mail no cabeçalho |
-| Firestore `users/{uid}` e subcoleções | perfil, lançamentos, orçamentos, `local_storage`, auditoria própria, recibos de idempotência, ações pendentes do WhatsApp | enquanto a conta existir; ações pendentes expiram em 10 min | — | `recursiveDelete` (pega subcoleções futuras) | todas as subcoleções |
+| Firestore `users/{uid}` e subcoleções | perfil, lançamentos, orçamentos, resumos mensais calculados (`monthly_snapshots`, 3 meses para trás e 12 para frente, regravados pelo Dashboard),  `local_storage`, auditoria própria, recibos de idempotência, ações pendentes do WhatsApp | enquanto a conta existir; ações pendentes expiram em 10 min | — | `recursiveDelete` (pega subcoleções futuras) | todas as subcoleções |
 | Firestore `user_onboarding/{uid}` | nome, país, telefone, idioma, moeda, fuso, aceite de mensagens | enquanto a conta existir | — | apagado | sim |
 | Firestore `notification_settings/{uid}` + `consent_events` | preferências e histórico do consentimento de alertas | enquanto a conta existir | — | apagado | sim |
 | Firestore `legal_consents/{uid}` + `events` | versões aceitas de Termos/Privacidade, data, origem, idioma | enquanto a conta existir | — | apagado | sim |

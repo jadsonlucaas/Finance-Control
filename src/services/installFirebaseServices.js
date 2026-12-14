@@ -15,6 +15,7 @@ import { browserLocaleContext, suggestPreferences } from '../core/userPreference
 import { createAccountOnboardingService, PLAN_CHOICE_STORAGE_KEY, validateSignupDetails } from './accountOnboarding.js';
 import { createBillingCheckoutService } from './billingCheckout.js';
 import { createBudgetService } from './budgets.js';
+import { createMonthlySnapshotService } from './monthlySnapshots.js';
 import { createNotificationSettingsService } from './notificationSettings.js';
 import { createLegalConsentService } from './legalConsent.js';
 import { createDataExportService } from './dataExport.js';
@@ -101,6 +102,7 @@ export function installFirebaseServices({ target = window, config } = {}) {
   });
   target.accountOnboardingSdk = createAccountOnboardingService(db);
   target.budgetsSdk = createBudgetService(db);
+  target.monthlySnapshotsSdk = createMonthlySnapshotService(db);
   target.notificationSettingsSdk = createNotificationSettingsService(db);
   target.legalConsentSdk = createLegalConsentService(db);
   // Moeda (e depois idioma/fuso) do usuario: aplicada a cada login, antes do primeiro render.

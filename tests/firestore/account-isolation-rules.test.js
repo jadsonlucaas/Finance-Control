@@ -18,6 +18,7 @@ const ALICE_PATHS = Object.freeze([
   `users/${ALICE}`,
   `users/${ALICE}/finance_records/r1`,
   `users/${ALICE}/budgets/total`,
+  `users/${ALICE}/monthly_snapshots/2027-01`,
   `users/${ALICE}/usage/2026-11`,
   `users/${ALICE}/local_storage/k1`,
   `users/${ALICE}/audit_logs/a1`,
