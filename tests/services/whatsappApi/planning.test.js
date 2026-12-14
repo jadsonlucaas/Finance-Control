@@ -108,6 +108,16 @@ describe('whatsapp-api: planejamento', () => {
     expect(response.body.orcamento_total_sugerido).toBeNull();
   });
 
+  it('teto acima da media nao piora a projecao (teto so corta)', async () => {
+    const { call } = setup({ snapshots: HISTORY, budgets: { total: { scope: 'total', category_name: '', limits: { '2026-12': 6000 } } } });
+    const response = await call('planejamento/projecao', { meses: 2 });
+    const jan = response.body.meses[1];
+    expect(jan.teto_variaveis_plano).toBe(5200);
+    expect(jan.variaveis_plano).toBe(3300);
+    expect(jan.saldo_plano).toBe(jan.saldo_sem_ajuste);
+    expect(response.body.resposta_usuario).toContain('não reduz a projeção');
+  });
+
   it('diagnostico do mes atual: renda, compromissos, media e teto para nao ficar no vermelho', async () => {
     const { call } = setup({ snapshots: HISTORY });
     const response = await call('planejamento/diagnostico', {});

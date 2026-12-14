@@ -212,7 +212,8 @@ export function buildProjection({ snapshots = [], budgets = [], currentCompetenc
       }
       if (teto !== null) teto = roundCurrency(Math.max(teto - totalCortes, 0));
     }
-    const variaveisPlano = teto === null ? variaveisSem : Math.max(base.variaveis, teto);
+    // Teto so corta: se a estimativa ja e menor que o teto, o plano nao aumenta o gasto.
+    const variaveisPlano = teto === null ? variaveisSem : Math.max(base.variaveis, Math.min(variaveisSem, teto));
     if (teto !== null) temPlano = true;
 
     const saldoSem = roundCurrency(base.entradas - base.compromissos - variaveisSem);
@@ -298,6 +299,12 @@ function projectionText(result, es) {
     lines.push(es
       ? `Plan = tu presupuesto total (${formatMoney(planMonth.teto_variaveis_plano)}/mes para variables en ${monthShort(planMonth.competencia, es)}).`
       : `Plano = seu orçamento total (${formatMoney(planMonth.teto_variaveis_plano)}/mês para variáveis em ${monthShort(planMonth.competencia, es)}).`);
+  }
+  const openPlan = meses.filter((month) => !month.realizado && month.teto_variaveis_plano !== null);
+  if (openPlan.length && media.base === 'media' && openPlan.every((month) => month.teto_variaveis_plano >= month.variaveis_sem_ajuste)) {
+    lines.push(es
+      ? 'El tope está por encima de tu promedio: no reduce la proyección. Para ahorrar más, prueba un tope menor.'
+      : 'O teto está acima da sua média: ele não reduz a projeção. Para sobrar mais, teste um teto menor.');
   }
   if (result.orcamento_total_sugerido) {
     const sug = result.orcamento_total_sugerido;
