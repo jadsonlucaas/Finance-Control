@@ -61,6 +61,10 @@ describe('planejamento: regras puras', () => {
     expect(request.cortes).toEqual([{ categoria: 'Lazer', valor: 300 }]);
     expect(() => resolveProjectionRequest({ competencia_inicio: '2029-01' }, '2026-12')).toThrow();
     expect(() => parseCuts([{ valor: -1 }])).toThrow();
+    // "ate junho" em dezembro = 7 meses, sem a IA contar.
+    expect(resolveProjectionRequest({ competencia_fim: '2027-06' }, '2026-12').meses).toBe(7);
+    expect(resolveProjectionRequest({ competencia_fim: '2029-06' }, '2026-12').meses).toBe(12);
+    expect(() => resolveProjectionRequest({ competencia_fim: '2026-11' }, '2026-12')).toThrow();
   });
 
   it('sem resumos: pede para abrir o app, sem inventar numeros', () => {
@@ -115,6 +119,15 @@ describe('whatsapp-api: planejamento', () => {
     expect(jan.teto_variaveis_plano).toBe(5200);
     expect(jan.variaveis_plano).toBe(3300);
     expect(jan.saldo_plano).toBe(jan.saldo_sem_ajuste);
+    expect(response.body.resposta_usuario).toContain('não reduz a projeção');
+  });
+
+  it('aviso de teto acima da media aparece mesmo com o mes atual ja estourado', async () => {
+    const history = HISTORY.map((item) => (item.competence === '2026-12' ? snapshot('2026-12', { variaveis: 7000 }) : item));
+    const { call } = setup({ snapshots: history, budgets: { total: { scope: 'total', category_name: '', limits: { '2026-12': 4500 } } } });
+    const response = await call('planejamento/projecao', { competencia_fim: '2027-02' });
+    expect(response.body.meses).toHaveLength(3);
+    expect(response.body.meses[0].saldo_plano).toBe(4000 - 800 - 7000);
     expect(response.body.resposta_usuario).toContain('não reduz a projeção');
   });
 
