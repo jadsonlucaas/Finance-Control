@@ -7,8 +7,10 @@ import {
   getDashboardEntradasSummary,
   getDashboardTotals,
   getDashboardPersonBalances,
+  getDashboardUnfilteredMonthModel,
   installDashboardDataGlobals
 } from './dashboardData.js';
+import { installMonthlySnapshotSync } from './monthlySnapshotSync.js';
 import {
   renderDashboardChartsFromAggregations,
   renderTrendChartByDashboardFilter,
@@ -123,6 +125,8 @@ export function installDashboardRenderer(target = window) {
   }
 
   installDashboardDataGlobals(target);
+  // Resumo mensal para o planejamento pelo WhatsApp (users/{uid}/monthly_snapshots).
+  installMonthlySnapshotSync(target, { getMonthModel: getDashboardUnfilteredMonthModel });
   installDashboardChartGlobals(target);
   installDashboardCardGlobals(target);
   installDashboardEventGlobals(target);

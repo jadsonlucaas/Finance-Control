@@ -235,6 +235,32 @@ export function getDashboardMonthTotals(month = '') {
   };
 }
 
+/**
+ * Entradas e saidas de um mes sem os filtros da tela (pessoa, macro, ciclo): o
+ * resumo mensal do planejamento (monthly_snapshots) usa a conta inteira.
+ */
+export function getDashboardUnfilteredMonthModel(month = '') {
+  if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return null;
+  if (!getWindowFunction('consolidarEntradaMensal')) return null;
+  const model = buildDashboardReadModel({
+    records: queryFinanceRecordsForTarget({}, window),
+    filters: { start: month, end: month },
+    referenceData: {
+      months: [month],
+      people: getWindowFunction('getPeopleRecords') ? getWindowFunction('getPeopleRecords')() : [],
+      generatedPercentageExpenses: getDashboardGeneratedPercentageSaidas(month, month)
+    },
+    options: {
+      consolidateEntry: getWindowFunction('consolidarEntradaMensal'),
+      mapEntryToCycleView: getWindowFunction('mapEntradaToCycleView'),
+      getSalaryInfo: getWindowFunction('getSalarioVigente'),
+      filterOrphanPercentageExitRecords: getWindowFunction('filterOrphanPercentageExitRecords'),
+      dedupePercentageExitRecords: getWindowFunction('dedupePercentageExitRecords')
+    }
+  });
+  return { incomes: model.incomes, expenses: model.expenses, totals: model.summary.totals };
+}
+
 export function getDashboardBaseSaidas() {
   return buildDashboardReadModelFromLegacyAdapters().expenses;
 }
@@ -288,6 +314,7 @@ export function installDashboardDataGlobals(target = window) {
     getDashboardAggregations,
     buildDashboardDailyExpenseTrend,
     buildDashboardMonthlyFinancialTrend,
-    getDashboardTrendData
+    getDashboardTrendData,
+    getDashboardUnfilteredMonthModel
   });
 }

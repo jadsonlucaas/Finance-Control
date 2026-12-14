@@ -672,6 +672,28 @@ service cloud.firestore {
         );
     }
 
+    // Resumo mensal calculado pelo Dashboard (src/domain/monthlySnapshots.js).
+    // Id = competencia AAAA-MM; a API do WhatsApp le pelo Admin SDK.
+    function hasValidMonthlySnapshotShape(uid, month) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['owner_uid', 'competence', 'schema_version', 'source', 'entradas', 'saidas', 'saldo_previsto', 'categorias', 'quantidade_saidas', 'calculated_at'])
+        && data.keys().hasAll(['owner_uid', 'competence', 'schema_version', 'entradas', 'saidas', 'saldo_previsto', 'calculated_at'])
+        && data.owner_uid == uid
+        && month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && data.competence == month
+        && data.schema_version is int && data.schema_version > 0
+        && (!('source' in data) || data.source == 'dashboard')
+        && data.entradas is map
+        && data.entradas.keys().hasOnly(['total', 'salario_bruto', 'horas_extras', 'outros_proventos', 'inss', 'irrf', 'outros_descontos'])
+        && data.saidas is map
+        && data.saidas.keys().hasOnly(['total', 'pagas', 'em_aberto', 'fixas', 'variaveis', 'parcelas', 'regras_percentuais'])
+        && data.saldo_previsto is number
+        && (!('categorias' in data) || (data.categorias is list && data.categorias.size() <= 40))
+        && (!('quantidade_saidas' in data) || (data.quantidade_saidas is int && data.quantidade_saidas >= 0))
+        && data.calculated_at is string
+        && data.calculated_at.size() <= 40;
+    }
+
     match /users/{uid} {
       allow read: if isSelf(uid) || isAdmin();
 
@@ -726,6 +748,12 @@ service cloud.firestore {
       match /budgets/{budgetId} {
         allow read: if isActiveSelf(uid);
         allow create, update: if isActiveSelf(uid) && hasValidBudgetShape(uid, budgetId);
+        allow delete: if isActiveSelf(uid);
+      }
+
+      match /monthly_snapshots/{month} {
+        allow read: if isActiveSelf(uid);
+        allow create, update: if isActiveSelf(uid) && hasValidMonthlySnapshotShape(uid, month);
         allow delete: if isActiveSelf(uid);
       }
 
