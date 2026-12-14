@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { installBudgetsUi, renderBudgetsView } from '../../src/ui/budgets/budgetsUi.js';
-import { buildPlanSnapshots, parsePlanAmount, projectPlan, renderPlanView } from '../../src/ui/budgets/planCard.js';
+import { buildPlanSnapshots, ceilingAboveAverage, parsePlanAmount, projectPlan, renderPlanView } from '../../src/ui/budgets/planCard.js';
 import { computeProjection } from '../../src/domain/planning.js';
 import { buildProjection } from '../../services/whatsapp-api/src/planning.js';
 import { ES_ES } from '../../src/i18n/es-ES.js';
@@ -56,6 +56,24 @@ describe('plano: calculo compartilhado', () => {
     expect(high.totais.acumulado_plano).toBe(high.totais.acumulado_sem_ajuste);
   });
 
+  it('teto pode comecar num mes escolhido; antes dele vale o cenario sem ajuste', () => {
+    const result = projectPlan({ snapshots, budgets: [], currentCompetence: CURRENT, months: 6, ceiling: 1500, startMonth: '2027-03' });
+    expect(result.meses.map((m) => m.origem_teto)).toEqual(['', '', '', 'simulacao', 'simulacao', 'simulacao']);
+    expect(result.meses[1].saldo_plano).toBe(result.meses[1].saldo_sem_ajuste);
+    expect(result.meses[3].saldo_plano).toBe(2500);
+    expect(result.orcamento_total_sugerido).toEqual({ competencia: '2027-03', valor: 2500 });
+    // Mes fora do periodo volta para o mes atual.
+    expect(projectPlan({ snapshots, currentCompetence: CURRENT, ceiling: 1500, startMonth: '2030-01' }).simulacao.teto_inicio).toBe(CURRENT);
+  });
+
+  it('teto acima da media avisa que nao muda a projecao', () => {
+    const high = projectPlan({ snapshots, budgets: [], currentCompetence: CURRENT, ceiling: 3000 });
+    expect(ceilingAboveAverage(high)).toBe(true);
+    expect(renderPlanView({ plan: { months: 6, ceiling: 3000 }, result: high })).toContain('acima do que você costuma gastar');
+    const low = projectPlan({ snapshots, budgets: [], currentCompetence: CURRENT, ceiling: 1500 });
+    expect(ceilingAboveAverage(low)).toBe(false);
+  });
+
   it('periodo aceito: 3, 6 ou 12 meses (outro valor volta para 6)', () => {
     expect(projectPlan({ snapshots, currentCompetence: CURRENT, months: 12 }).meses).toHaveLength(12);
     expect(projectPlan({ snapshots, currentCompetence: CURRENT, months: 99 }).meses).toHaveLength(6);
@@ -109,7 +127,9 @@ describe('plano: render', () => {
   });
 
   it('tem traducao para espanhol', () => {
-    ['Plano', 'Limites do mês', 'Sem ajuste', 'Com plano', 'Simular um teto', 'Salvar como orçamento total', 'Mês a mês']
+    expect(translateText('Esse teto está acima do que você costuma gastar (2.000,00 €/mês), então a projeção não muda. Para economizar, use um valor menor.'))
+      .toBe('Ese tope está por encima de lo que sueles gastar (2.000,00 €/mes), así que la proyección no cambia. Para ahorrar, usa un valor menor.');
+    ['Plano', 'A partir de', 'Limites do mês', 'Sem ajuste', 'Com plano', 'Simular um teto', 'Salvar como orçamento total', 'Mês a mês']
       .forEach((text) => expect(ES_ES.messages[text]).toBeTruthy());
     expect(translateText('Saldo acumulado até jun/2027')).toBe('Saldo acumulado hasta jun/2027');
     expect(translateText('O plano guarda 1.000,00 € a mais no período.')).toBe('El plan ahorra 1.000,00 € más en el periodo.');
@@ -122,7 +142,7 @@ function fakeWindow() {
   const listeners = {};
   const windowListeners = {};
   const view = { classList: { contains: () => false }, innerHTML: '' };
-  const inputs = { 'plan-ceiling': { value: '' } };
+  const inputs = { 'plan-ceiling': { value: '' }, 'plan-start': { value: '' } };
   const documentRef = {
     getElementById: (id) => (id === 'view-orcamentos' ? view : (inputs[id] || null)),
     querySelector: () => null,
@@ -161,12 +181,14 @@ describe('plano: interacao', () => {
     const { view, click, inputs, submitPlan, service } = setup();
     click({ 'data-budget-view': 'plano' });
     expect(view.innerHTML).toContain('data-plan-view');
+    expect(view.innerHTML).toContain('id="plan-start"');
     inputs['plan-ceiling'].value = '1.500';
+    inputs['plan-start'].value = '2027-02';
     submitPlan();
     expect(view.innerHTML).toContain('data-plan-save');
     click({ 'data-plan-save': '' });
     await flush();
-    expect(service.saveBudgetLimit).toHaveBeenCalledWith('alice', { scope: 'total', category_name: '', competence: CURRENT, amount: 2500 });
+    expect(service.saveBudgetLimit).toHaveBeenCalledWith('alice', { scope: 'total', category_name: '', competence: '2027-02', amount: 2500 });
     expect(view.innerHTML).toContain('Plano salvo como orçamento total.');
     expect(view.innerHTML).not.toContain('data-plan-save');
   });

@@ -76,7 +76,8 @@ export function totalBudgetLimit(budgets, competence) {
 
 /**
  * Projecao mes a mes.
- * @param request { inicio: 'AAAA-MM', meses: n, teto_variaveis: number|null, cortes: [{categoria, valor}] }
+ * @param request { inicio: 'AAAA-MM', meses: n, teto_variaveis: number|null, cortes: [{categoria, valor}],
+ *   teto_inicio?: 'AAAA-MM' (mes a partir do qual o teto simulado vale; antes dele, o orcamento salvo) }
  * @returns resultado sem texto (status 'sem_resumo' quando nao ha nenhum resumo).
  */
 export function computeProjection({ snapshots = [], budgets = [], currentCompetence, request }) {
@@ -84,6 +85,7 @@ export function computeProjection({ snapshots = [], budgets = [], currentCompete
   if (!byMonth.size) return { status: 'sem_resumo' };
 
   const tetoSimulado = request.teto_variaveis ?? null;
+  const tetoInicio = request.teto_inicio || request.inicio;
   const media = variableAverage(byMonth, currentCompetence);
   const cortes = request.cortes || [];
   const totalCortes = roundCurrency(cortes.reduce((sum, item) => sum + item.valor, 0));
@@ -105,7 +107,7 @@ export function computeProjection({ snapshots = [], budgets = [], currentCompete
     let teto = null;
     let origem = '';
     if (!passado) {
-      if (tetoSimulado !== null) {
+      if (tetoSimulado !== null && competencia >= tetoInicio) {
         teto = tetoSimulado;
         origem = 'simulacao';
       } else {
@@ -149,7 +151,7 @@ export function computeProjection({ snapshots = [], budgets = [], currentCompete
   const result = {
     status: 'ok',
     periodo: { inicio: request.inicio, fim: meses.at(-1).competencia, meses: meses.length },
-    simulacao: simulated ? { teto_variaveis: tetoSimulado, cortes } : null,
+    simulacao: simulated ? { teto_variaveis: tetoSimulado, teto_inicio: tetoInicio, cortes } : null,
     media_variaveis: media,
     tem_plano: temPlano,
     meses,
@@ -158,7 +160,8 @@ export function computeProjection({ snapshots = [], budgets = [], currentCompete
     orcamento_total_sugerido: null
   };
   // Simulacao: orcamento total que leva ao plano no primeiro mes aberto (teto + compromissos).
-  const firstOpen = meses.find((month) => !month.realizado && month.teto_variaveis_plano !== null);
+  const firstOpen = meses.find((month) => !month.realizado && month.teto_variaveis_plano !== null
+    && (tetoSimulado === null || month.origem_teto === 'simulacao'));
   if (simulated && firstOpen) {
     result.orcamento_total_sugerido = { competencia: firstOpen.competencia, valor: roundCurrency(firstOpen.teto_variaveis_plano + firstOpen.compromissos) };
   }

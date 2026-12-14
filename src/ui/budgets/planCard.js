@@ -11,6 +11,7 @@
  */
 import { buildMonthlySnapshot, MONTHLY_SNAPSHOT_WINDOW, monthlySnapshotMonths } from '../../domain/monthlySnapshots.js';
 import { computeProjection } from '../../domain/planning.js';
+import { shiftCompetence } from '../../core/recordsHistoryWindow.js';
 import { formatCurrency } from '../../core/formatters.js';
 import { formatCompetenceLabel } from '../../core/i18n.js';
 
@@ -72,14 +73,29 @@ export function parsePlanAmount(raw) {
   return Number(normalized);
 }
 
-export function projectPlan({ snapshots, budgets, currentCompetence, months = PLAN_DEFAULT_MONTHS, ceiling = null }) {
+/** Meses em que a simulacao pode comecar: do mes atual ate o ultimo do periodo. */
+export function planStartOptions(currentCompetence, months = PLAN_DEFAULT_MONTHS) {
+  const total = PLAN_MONTH_OPTIONS.includes(Number(months)) ? Number(months) : PLAN_DEFAULT_MONTHS;
+  return Array.from({ length: total }, (_, index) => shiftCompetence(currentCompetence, index));
+}
+
+export function projectPlan({ snapshots, budgets, currentCompetence, months = PLAN_DEFAULT_MONTHS, ceiling = null, startMonth = '' }) {
   const meses = PLAN_MONTH_OPTIONS.includes(Number(months)) ? Number(months) : PLAN_DEFAULT_MONTHS;
+  const options = planStartOptions(currentCompetence, meses);
+  const tetoInicio = options.includes(startMonth) ? startMonth : currentCompetence;
   return computeProjection({
     snapshots: snapshots || [],
     budgets: budgets || [],
     currentCompetence,
-    request: { inicio: currentCompetence, meses, teto_variaveis: ceiling, cortes: [] }
+    request: { inicio: currentCompetence, meses, teto_variaveis: ceiling, teto_inicio: tetoInicio, cortes: [] }
   });
+}
+
+/** Teto simulado acima da media em todos os meses em que vale: nao muda a projecao. */
+export function ceilingAboveAverage(result) {
+  if (!result?.simulacao || result.simulacao.teto_variaveis === null) return false;
+  const simulated = result.meses.filter((month) => month.origem_teto === 'simulacao');
+  return simulated.length > 0 && simulated.every((month) => month.teto_variaveis_plano >= month.variaveis_sem_ajuste);
 }
 
 function monthsSelect(selected) {
@@ -163,7 +179,21 @@ function monthRow(month, scale, showPlan) {
     </li>`;
 }
 
-function simulationForm(plan, suggestion, saving) {
+function startSelect(options, selected) {
+  const items = options.map((month) => `<option value="${escapeHtml(month)}"${month === selected ? ' selected' : ''}>${escapeHtml(monthLabel(month))}</option>`).join('');
+  return `
+        <label class="text-xs text-textSecondary">A partir de
+          <select id="plan-start" name="start" class="mt-1 w-full bg-surfaceLight border border-surfaceLight rounded-lg px-3 py-2 text-sm text-textPrimary">${items}</select>
+        </label>`;
+}
+
+function simulationForm(plan, result, saving) {
+  const suggestion = result.orcamento_total_sugerido;
+  const options = planStartOptions(result.periodo.inicio, result.periodo.meses);
+  const start = options.includes(plan.startMonth) ? plan.startMonth : options[0];
+  const warning = ceilingAboveAverage(result)
+    ? `<p class="text-xs mt-2 text-warn" role="status">${escapeHtml(`Esse teto está acima do que você costuma gastar (${formatCurrency(result.media_variaveis.valor)}/mês), então a projeção não muda. Para economizar, use um valor menor.`)}</p>`
+    : '';
   const message = plan.message
     ? `<p class="text-xs mt-2 ${plan.message.type === 'error' ? 'text-danger' : 'text-success'}" role="status">${escapeHtml(plan.message.text)}</p>`
     : '';
@@ -181,13 +211,15 @@ function simulationForm(plan, suggestion, saving) {
     <form class="bg-surface rounded-xl p-4 border border-surfaceLight" data-plan-form novalidate>
       <h3 class="font-semibold text-sm">Simular um teto</h3>
       <p class="text-xs text-textSecondary mt-1">Quanto você quer gastar por mês com variáveis (mercado, lazer, compras)? O teto só reduz a projeção, nunca aumenta.</p>
-      <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2 mt-3 items-end">
+      <div class="grid grid-cols-1 sm:grid-cols-[1fr_9rem_auto_auto] gap-2 mt-3 items-end">
         <label class="text-xs text-textSecondary">Teto de gastos variáveis por mês
           <input id="plan-ceiling" name="ceiling" type="text" inputmode="decimal" autocomplete="off" value="${escapeHtml(plan.ceilingInput || '')}" placeholder="0,00" class="mt-1 w-full bg-surfaceLight border border-surfaceLight rounded-lg px-3 py-2 text-sm text-textPrimary">
         </label>
+        ${startSelect(options, start)}
         <button type="submit" class="${BUTTON} py-2 bg-accent hover:bg-accentDark text-bg">Simular</button>
         ${clear}
       </div>
+      ${warning}
       ${message}
       ${save}
     </form>`;
@@ -235,7 +267,7 @@ export function renderPlanView(state = {}) {
     <div class="space-y-4" data-plan-view>
       ${intro}
       ${summaryCard(result)}
-      ${simulationForm({ ...plan, ceiling: plan.ceiling ?? null }, result.orcamento_total_sugerido, state.saving)}
+      ${simulationForm({ ...plan, ceiling: plan.ceiling ?? null }, result, state.saving)}
       <div class="bg-surface rounded-xl p-4 border border-surfaceLight">
         <h3 class="font-semibold text-sm mb-3">Mês a mês</h3>
         <ul class="space-y-2">${rows}</ul>
