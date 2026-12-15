@@ -16,8 +16,8 @@ import { createFeedbackService, FEEDBACK_PENDING_PATH } from './feedback.js';
 import { createPreferenceResolver } from './preferences.js';
 import { runWithCurrency } from './money.js';
 import { buildOrcamento, defineBudget } from './budgets.js';
-import { buildDiagnosis, buildProjection, planningReadRange, resolveProjectionRequest } from './planning.js';
-import { currentCompetence } from './dates.js';
+import { buildDiagnosis, buildPlanFollowUp, buildProjection, planningReadRange, resolveProjectionRequest } from './planning.js';
+import { currentCompetence, todayIn } from './dates.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
 import { createNotificationService } from './notificationService.js';
 import { emptyUsage, enterUsage, saveUsage } from './usage.js';
@@ -224,6 +224,18 @@ export function createApp({
       const range = planningReadRange({ currentCompetence: current, inicio: request.inicio, meses: request.meses });
       const [snapshots, budgets] = await Promise.all([store.listMonthlySnapshots(uid, range), store.listBudgets(uid)]);
       return buildProjection({ snapshots, budgets, currentCompetence: current, request, locale: prefs.locale });
+    },
+    // "Como esta meu plano?": mes atual contra o orcamento total salvo + limites de categoria.
+    'planejamento/acompanhamento': async (uid, body, prefs) => {
+      if (typeof store.listMonthlySnapshots !== 'function') throw new ApiError(503, 'PLANNING_NOT_CONFIGURED', 'Planejamento indisponivel.');
+      const current = currentCompetence(now(), prefs.time_zone);
+      const competencia = resolveCompetence(body.competencia, now(), prefs.time_zone);
+      const [snapshots, budgets, records] = await Promise.all([
+        store.listMonthlySnapshots(uid, { from: competencia, to: competencia }),
+        store.listBudgets(uid),
+        competencia === current ? recordsFrom(uid, current) : []
+      ]);
+      return buildPlanFollowUp({ snapshots, budgets, records, currentCompetence: current, competencia, today: todayIn(now(), prefs.time_zone), locale: prefs.locale });
     },
     // Vencidas de qualquer epoca vem pela consulta de contas em aberto.
     vencimentos: async (uid, body, prefs) => buildVencimentos(await recordsFrom(uid, currentCompetence(now(), prefs.time_zone)), body, now(), prefs.time_zone),

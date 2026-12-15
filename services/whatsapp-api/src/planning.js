@@ -10,7 +10,9 @@
  * ultimos meses fechados (cenario "sem ajuste") e o teto do plano (orcamento total
  * menos compromissos, ou o teto/cortes simulados) no cenario "com plano".
  */
-import { computeProjection, PLANNING_AVERAGE_MONTHS, snapshotFigures, totalBudgetLimit, variableAverage } from '../../../src/domain/planning.js';
+import { buildPlanAlerts, buildPlanStatus, computeProjection, PLANNING_AVERAGE_MONTHS, snapshotFigures, totalBudgetLimit, variableAverage } from '../../../src/domain/planning.js';
+import { TOTAL_BUDGET_ID } from '../../../src/domain/budgets.js';
+import { ES_CATEGORIES } from './confirmationText.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
 import { ApiError } from './errors.js';
 import { formatMoney, parseAmount, roundCurrency } from './money.js';
@@ -341,4 +343,92 @@ function diagnosisText(result, es) {
     lines.push(es ? `Presupuesto total del mes: ${formatMoney(result.orcamento_total)}.` : `Orçamento total do mês: ${formatMoney(result.orcamento_total)}.`);
   }
   return lines.join('\n');
+}
+
+/**
+ * "Como esta meu plano?": mes atual (ou o pedido) contra o plano salvo (orcamento total),
+ * mais os limites de categoria estourados ou no ritmo de estourar.
+ */
+export function buildPlanFollowUp({ snapshots = [], budgets = [], records = [], currentCompetence, competencia = currentCompetence, today, locale = 'pt-BR' }) {
+  const es = isSpanish(locale);
+  const snapshot = snapshots.find((item) => item?.competence === competencia) || null;
+  const plan = buildPlanStatus({ snapshot, budgets, competence: competencia, today });
+  const month = monthShort(competencia, es);
+  if (plan.status === 'sem_plano') {
+    return {
+      ...plan,
+      resposta_usuario: es
+        ? `Todavía no tienes un plan guardado para ${month}. Pídeme "¿cómo quedo hasta junio?" para ver la proyección, simula un tope y dime "guarda el plan".`
+        : `Você ainda não tem um plano salvo para ${month}. Me pergunte "como fico até junho?" para ver a projeção, simule um teto e me diga "salva o plano".`
+    };
+  }
+  if (plan.status === 'sem_resumo') {
+    return {
+      ...plan,
+      resposta_usuario: es
+        ? `No tengo el resumen de ${month}. Abre la app para actualizarlo y vuelve a preguntarme.`
+        : `Não tenho o resumo de ${month}. Abra o app para atualizar e me pergunte de novo.`
+    };
+  }
+  const alerts = competencia === currentCompetence
+    ? buildPlanAlerts({ projection: null, records, budgets, currentCompetence, today }).limites.filter((line) => line.id !== TOTAL_BUDGET_ID)
+    : [];
+  const result = { ...plan, limites_categoria: alerts };
+  result.resposta_usuario = planFollowUpText(result, es);
+  return result;
+}
+
+const PLAN_STATE_ICON = { ok: '✅', alerta: '⚠️', estourado: '🔴' };
+
+function planFollowUpText(result, es) {
+  const month = monthShort(result.competencia, es);
+  const lines = [`🎯 *${es ? 'Tu plan' : 'Seu plano'} — ${month}*`, ''];
+  lines.push(es
+    ? `Variables: ${formatMoney(result.variaveis)} de ${formatMoney(result.teto_variaveis)} ${PLAN_STATE_ICON[result.estado]}`
+    : `Variáveis: ${formatMoney(result.variaveis)} de ${formatMoney(result.teto_variaveis)} ${PLAN_STATE_ICON[result.estado]}`);
+  if (result.fechado) {
+    lines.push(es
+      ? `Meta de ahorro: ${formatMoney(result.meta_sobra)} · te sobró ${signedMoney(result.sobra_real)}`
+      : `Meta de sobra: ${formatMoney(result.meta_sobra)} · sobrou ${signedMoney(result.sobra_real)}`);
+  } else {
+    if (result.disponivel >= 0) {
+      lines.push(es
+        ? `Te quedan ${formatMoney(result.disponivel)} para ${result.dias_restantes} ${result.dias_restantes === 1 ? 'día' : 'días'} (≈ ${formatMoney(result.por_dia)}/día).`
+        : `Restam ${formatMoney(result.disponivel)} para ${result.dias_restantes} ${result.dias_restantes === 1 ? 'dia' : 'dias'} (≈ ${formatMoney(result.por_dia)}/dia).`);
+    } else {
+      lines.push(es
+        ? `Ya pasaste el tope en ${formatMoney(Math.abs(result.disponivel))}.`
+        : `Já passou do teto em ${formatMoney(Math.abs(result.disponivel))}.`);
+    }
+    if (result.estado === 'alerta') {
+      lines.push(es
+        ? `Al ritmo actual cerrarías el mes con ${formatMoney(result.ritmo_variaveis)} en variables.`
+        : `No ritmo atual, o mês fecharia com ${formatMoney(result.ritmo_variaveis)} em variáveis.`);
+    }
+    lines.push(es
+      ? `Meta de ahorro: ${formatMoney(result.meta_sobra)} · si sigues el plan: ${signedMoney(result.sobra_se_seguir)}`
+      : `Meta de sobra: ${formatMoney(result.meta_sobra)} · seguindo o plano: ${signedMoney(result.sobra_se_seguir)}`);
+  }
+  if (result.limites_categoria.length) {
+    lines.push('');
+    lines.push(es ? '*Límites de categoría:*' : '*Limites de categoria:*');
+    result.limites_categoria.slice(0, 5).forEach((line) => {
+      const name = es ? (ES_CATEGORIES[line.categoria] || line.categoria) : line.categoria;
+      lines.push(line.tipo === 'estourado'
+        ? `• ${name}: ${formatMoney(line.valor)} de ${formatMoney(line.limite)} 🔴`
+        : `• ${name}: ${es ? 'al ritmo actual' : 'no ritmo atual'} ${formatMoney(line.valor)} de ${formatMoney(line.limite)} ⚠️`);
+    });
+  }
+  return lines.join('\n');
+}
+
+/** Linha do plano no resumo do mes anterior (alerta automatico do dia 1 a 3). */
+export function planSummaryLine({ snapshot, budgets = [], competence, today, locale = 'pt-BR' }) {
+  const plan = buildPlanStatus({ snapshot, budgets, competence, today });
+  if (plan.status !== 'ok') return '';
+  const es = isSpanish(locale);
+  const hit = plan.sobra_real >= plan.meta_sobra;
+  return es
+    ? `🎯 Plan: meta de ahorro ${formatMoney(plan.meta_sobra)}, te sobró ${signedMoney(plan.sobra_real)} ${hit ? '✅' : '⚠️'}`
+    : `🎯 Plano: meta de sobra ${formatMoney(plan.meta_sobra)}, sobrou ${signedMoney(plan.sobra_real)} ${hit ? '✅' : '⚠️'}`;
 }

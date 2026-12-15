@@ -269,3 +269,49 @@ export function buildPlanAlerts({ projection, records = [], budgets = [], curren
   }
   return { meses_negativos: negativeMonths, limites: limits };
 }
+
+/**
+ * Acompanhamento do plano num mes (o plano salvo = orcamento total):
+ * - teto de variaveis = orcamento total - compromissos do mes;
+ * - meta de sobra = entradas - orcamento total;
+ * - mes aberto: quanto ja foi de variaveis, quanto resta e quanto por dia ate o fim;
+ * - estado: 'estourado' (variaveis acima do teto), 'alerta' (no ritmo de passar), 'ok'.
+ * @param today 'AAAA-MM-DD' (para o ritmo e os dias restantes do mes atual)
+ */
+export function buildPlanStatus({ snapshot, budgets = [], competence, today }) {
+  const limite = totalBudgetLimit(budgets, competence);
+  if (limite === null) return { status: 'sem_plano', competencia: competence };
+  const figures = snapshotFigures(snapshot);
+  if (!figures || figures.competencia !== competence) return { status: 'sem_resumo', competencia: competence, limite_total: limite };
+
+  const todayMonth = String(today || '').slice(0, 7);
+  const fechado = Boolean(todayMonth) && competence < todayMonth;
+  const total = daysInMonth(competence);
+  const day = competence === todayMonth ? Math.min(Math.max(Number(String(today).slice(8, 10)) || 1, 1), total) : total;
+  const teto = roundCurrency(Math.max(limite - figures.compromissos, 0));
+  const disponivel = roundCurrency(teto - figures.variaveis);
+  const diasRestantes = fechado ? 0 : total - day + 1;
+  const ritmo = fechado || competence !== todayMonth ? figures.variaveis : roundCurrency((figures.variaveis / day) * total);
+  let estado = 'ok';
+  if (figures.variaveis > teto) estado = 'estourado';
+  else if (!fechado && ritmo > teto) estado = 'alerta';
+
+  return {
+    status: 'ok',
+    competencia: competence,
+    fechado,
+    limite_total: limite,
+    entradas: figures.entradas,
+    compromissos: figures.compromissos,
+    teto_variaveis: teto,
+    variaveis: figures.variaveis,
+    disponivel,
+    dias_restantes: diasRestantes,
+    por_dia: diasRestantes > 0 && disponivel > 0 ? roundCurrency(disponivel / diasRestantes) : 0,
+    ritmo_variaveis: ritmo,
+    meta_sobra: roundCurrency(figures.entradas - limite),
+    sobra_real: roundCurrency(figures.entradas - figures.saidas),
+    sobra_se_seguir: roundCurrency(figures.entradas - figures.compromissos - Math.max(figures.variaveis, teto)),
+    estado
+  };
+}
