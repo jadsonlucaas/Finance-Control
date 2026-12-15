@@ -17,6 +17,7 @@ import { formatCompetenceLabel } from '../../core/i18n.js';
 
 export const PLAN_MONTH_OPTIONS = Object.freeze([3, 6, 12]);
 export const PLAN_DEFAULT_MONTHS = 6;
+export const PLAN_MAX_CATEGORY_ROWS = 12;
 
 const BUTTON = 'text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed';
 
@@ -179,6 +180,83 @@ function monthRow(month, scale, showPlan) {
     </li>`;
 }
 
+/** Bloco "Atencao": meses que fecham negativos e limites do mes estourados ou no ritmo de estourar. */
+function attentionCard(alerts) {
+  if (!alerts) return '';
+  const months = alerts.meses_negativos || [];
+  const limits = alerts.limites || [];
+  if (!months.length && !limits.length) {
+    return `
+    <div class="bg-surface rounded-xl p-4 border border-success/40" data-plan-attention="ok">
+      <p class="text-sm font-semibold text-success">Tudo no azul</p>
+      <p class="text-xs text-textSecondary mt-1">Nenhum mês do período fecha negativo e nenhum limite deste mês está no ritmo de estourar.</p>
+    </div>`;
+  }
+  const monthItems = months.map((month) => `
+        <li class="flex items-center justify-between gap-3 py-1.5">
+          <span class="text-sm">${escapeHtml(monthLabel(month.competencia))}</span>
+          <span class="text-sm font-semibold text-danger">${signedMoney(month.saldo)}</span>
+        </li>`).join('');
+  const limitItems = limits.map((line) => {
+    const name = line.categoria
+      ? `<span data-i18n-skip>${escapeHtml(line.categoria)}</span>`
+      : '<span>Orçamento total</span>';
+    const detail = line.tipo === 'estourado'
+      ? `<span class="text-xs text-danger">${escapeHtml(`Já passou: ${formatCurrency(line.valor)} de ${formatCurrency(line.limite)}`)}</span>`
+      : `<span class="text-xs text-warn">${escapeHtml(`No ritmo atual: ${formatCurrency(line.valor)} de ${formatCurrency(line.limite)}`)}</span>`;
+    return `
+        <li class="flex items-center justify-between gap-3 py-1.5 flex-wrap">
+          <span class="text-sm">${name}</span>
+          ${detail}
+        </li>`;
+  }).join('');
+  const monthsBlock = months.length
+    ? `<p class="text-xs text-textSecondary mt-2">Meses que fecham negativos:</p><ul class="divide-y divide-surfaceLight">${monthItems}</ul>`
+    : '';
+  const limitsBlock = limits.length
+    ? `<p class="text-xs text-textSecondary mt-3">Limites deste mês:</p><ul class="divide-y divide-surfaceLight">${limitItems}</ul>`
+    : '';
+  return `
+    <div class="bg-surface rounded-xl p-4 border border-warn/50" data-plan-attention="alert" role="status">
+      <h3 class="font-semibold text-sm text-warn">Atenção</h3>
+      ${monthsBlock}
+      ${limitsBlock}
+    </div>`;
+}
+
+/** Simulacao: quanto cortar por mes e onde esta o gasto variavel (com limites sugeridos). */
+function cutsBreakdown(breakdown, startMonth, saving) {
+  if (!breakdown || !breakdown.categorias.length) return '';
+  const rows = breakdown.categorias.slice(0, PLAN_MAX_CATEGORY_ROWS).map((item) => {
+    const limit = item.limite_atual !== null
+      ? `<span class="text-[11px] ${item.media_passa_limite ? 'text-danger' : 'text-textSecondary'}">${escapeHtml(`limite atual ${formatCurrency(item.limite_atual)}`)}${item.media_passa_limite ? ` · ${escapeHtml('média passa do limite')}` : ''}</span>`
+      : '';
+    return `
+        <li class="flex items-start justify-between gap-3 py-1.5" data-plan-category>
+          <div class="min-w-0">
+            <p class="text-sm truncate" data-i18n-skip>${escapeHtml(item.nome)}</p>
+            ${limit}
+          </div>
+          <p class="text-xs shrink-0 text-right"><span class="text-textSecondary">${money(item.media)}</span> <span class="text-textSecondary">→</span> <span class="font-semibold">${money(item.sugerido)}</span></p>
+        </li>`;
+  }).join('');
+  const cut = breakdown.corte_mensal > 0
+    ? `<p class="text-xs mt-1">${escapeHtml(`Para caber no teto, corte ${formatCurrency(breakdown.corte_mensal)} por mês nos gastos variáveis.`)}</p>`
+    : '';
+  const canSave = breakdown.corte_mensal > 0 && breakdown.categorias.some((item) => item.pode_salvar);
+  const save = canSave
+    ? `<button type="button" data-plan-save-categories class="${BUTTON} mt-2 bg-surfaceLight text-textPrimary hover:bg-surfaceLight/70"${saving ? ' disabled' : ''}>${saving ? 'Salvando...' : 'Salvar limites sugeridos por categoria'}</button>
+       <p class="text-[11px] text-textSecondary mt-1">${escapeHtml(`Grava o valor sugerido como limite de cada categoria a partir de ${monthLabel(startMonth)}.`)}</p>`
+    : '';
+  return `
+      <div class="mt-3 rounded-lg border border-surfaceLight p-3" data-plan-breakdown>
+        <p class="text-xs font-semibold">Onde está o gasto variável (média → sugerido)</p>
+        ${cut}
+        <ul class="divide-y divide-surfaceLight mt-2">${rows}</ul>
+        ${save}
+      </div>`;
+}
+
 function startSelect(options, selected) {
   const items = options.map((month) => `<option value="${escapeHtml(month)}"${month === selected ? ' selected' : ''}>${escapeHtml(monthLabel(month))}</option>`).join('');
   return `
@@ -187,7 +265,7 @@ function startSelect(options, selected) {
         </label>`;
 }
 
-function simulationForm(plan, result, saving) {
+function simulationForm(plan, result, saving, breakdown) {
   const suggestion = result.orcamento_total_sugerido;
   const options = planStartOptions(result.periodo.inicio, result.periodo.meses);
   const start = options.includes(plan.startMonth) ? plan.startMonth : options[0];
@@ -221,13 +299,14 @@ function simulationForm(plan, result, saving) {
       </div>
       ${warning}
       ${message}
+      ${result.simulacao ? cutsBreakdown(breakdown, result.simulacao.teto_inicio || start, saving) : ''}
       ${save}
     </form>`;
 }
 
 /**
  * HTML da aba Plano. Funcao pura (testavel).
- * @param state { plan: { months, ceiling, ceilingInput, message }, result, saving, unavailable }
+ * @param state { plan: { months, ceiling, ceilingInput, message }, result, saving, unavailable, alerts, breakdown }
  */
 export function renderPlanView(state = {}) {
   const plan = state.plan || {};
@@ -266,8 +345,9 @@ export function renderPlanView(state = {}) {
   return `
     <div class="space-y-4" data-plan-view>
       ${intro}
+      ${attentionCard(state.alerts)}
       ${summaryCard(result)}
-      ${simulationForm({ ...plan, ceiling: plan.ceiling ?? null }, result, state.saving)}
+      ${simulationForm({ ...plan, ceiling: plan.ceiling ?? null }, result, state.saving, state.breakdown)}
       <div class="bg-surface rounded-xl p-4 border border-surfaceLight">
         <h3 class="font-semibold text-sm mb-3">Mês a mês</h3>
         <ul class="space-y-2">${rows}</ul>

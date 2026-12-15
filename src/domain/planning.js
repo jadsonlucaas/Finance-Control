@@ -12,7 +12,7 @@
  *   compromissos, ou um teto simulado), menos cortes. O teto so corta: nunca aumenta
  *   a estimativa.
  */
-import { limitForCompetence, normalizeBudget, TOTAL_BUDGET_ID } from './budgets.js';
+import { BUDGET_SCOPES, buildBudgetStatus, limitForCompetence, normalizeBudget, normalizeBudgetName, TOTAL_BUDGET_ID } from './budgets.js';
 import { shiftCompetence } from '../core/recordsHistoryWindow.js';
 import { roundCurrency } from '../core/money.js';
 
@@ -166,4 +166,106 @@ export function computeProjection({ snapshots = [], budgets = [], currentCompete
     result.orcamento_total_sugerido = { competencia: firstOpen.competencia, valor: roundCurrency(firstOpen.teto_variaveis_plano + firstOpen.compromissos) };
   }
   return result;
+}
+
+/**
+ * Gasto variavel medio por categoria nos ultimos meses fechados (o que nao e fixo,
+ * parcela nem regra %). Base para dizer onde cortar quando o teto e menor que a media.
+ */
+export function variableCategoryAverages(snapshots = [], currentCompetence, months = PLANNING_AVERAGE_MONTHS) {
+  const byMonth = new Map(snapshots.map(snapshotFigures).filter(Boolean).map((item) => [item.competencia, item]));
+  const used = [];
+  for (let back = 1; back <= months; back += 1) {
+    const figures = byMonth.get(shiftCompetence(currentCompetence, -back));
+    if (figures) used.push(figures);
+  }
+  if (!used.length) return [];
+  const totals = new Map();
+  used.forEach((figures) => {
+    figures.categorias.forEach((item) => {
+      const nome = String(item?.nome || '').trim();
+      const variavel = num(item?.total) - num(item?.compromissado);
+      if (!nome || variavel <= 0) return;
+      totals.set(nome, (totals.get(nome) || 0) + variavel);
+    });
+  });
+  return [...totals.entries()]
+    .map(([nome, total]) => ({ nome, media: roundCurrency(total / used.length) }))
+    .filter((item) => item.media > 0)
+    .sort((a, b) => b.media - a.media || a.nome.localeCompare(b.nome));
+}
+
+function categoryLimit(budgets, name, competence) {
+  const key = normalizeBudgetName(name);
+  const raw = (budgets || []).find((budget) => budget?.scope === BUDGET_SCOPES.CATEGORY && normalizeBudgetName(budget.category_name) === key);
+  const budget = raw ? normalizeBudget(raw, raw.id) : null;
+  if (!budget) return null;
+  const limit = limitForCompetence(budget, competence);
+  return Number.isFinite(limit) && limit > 0 ? limit : null;
+}
+
+export const UNCATEGORIZED_NAME = 'Sem categoria';
+
+/**
+ * Onde cortar para caber no teto: cada categoria recebe a mesma proporcao do teto
+ * (teto / media total), arredondada para valor inteiro. Mostra tambem o limite atual
+ * de cada categoria e se a media ja passa dele.
+ */
+export function suggestCategoryLimits({ averages = [], ceiling, budgets = [], competence }) {
+  const mediaTotal = roundCurrency(averages.reduce((sum, item) => sum + item.media, 0));
+  const teto = Number(ceiling);
+  const factor = mediaTotal > 0 && Number.isFinite(teto) && teto >= 0 ? Math.min(1, teto / mediaTotal) : 1;
+  const categorias = averages.map((item) => {
+    const limite = categoryLimit(budgets, item.nome, competence);
+    return {
+      nome: item.nome,
+      media: item.media,
+      sugerido: Math.round(item.media * factor),
+      limite_atual: limite,
+      media_passa_limite: limite !== null && item.media > limite,
+      pode_salvar: item.nome !== UNCATEGORIZED_NAME
+    };
+  });
+  return {
+    media_total: mediaTotal,
+    corte_mensal: roundCurrency(Math.max(mediaTotal - (Number.isFinite(teto) ? teto : mediaTotal), 0)),
+    categorias
+  };
+}
+
+function daysInMonth(competence) {
+  const [year, month] = competence.split('-').map(Number);
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * Alertas do plano:
+ * - meses abertos que fecham negativos (cenario com plano quando ha plano);
+ * - limites do mes atual ja estourados ou que, no ritmo do que ja foi pago, passam
+ *   do limite ate o fim do mes (pago / dias passados * dias do mes + a pagar).
+ */
+export function buildPlanAlerts({ projection, records = [], budgets = [], currentCompetence, today }) {
+  const negativeMonths = projection?.status === 'ok'
+    ? projection.meses
+      .filter((month) => !month.realizado)
+      .map((month) => ({ competencia: month.competencia, saldo: projection.tem_plano ? month.saldo_plano : month.saldo_sem_ajuste }))
+      .filter((month) => month.saldo < 0)
+    : [];
+
+  const limits = [];
+  const day = Number(String(today || '').slice(8, 10));
+  if (String(today || '').slice(0, 7) === currentCompetence && day > 0) {
+    const status = buildBudgetStatus(records, budgets, currentCompetence);
+    const total = daysInMonth(currentCompetence);
+    const lines = [...(status.total ? [{ ...status.total, categoria: '' }] : []), ...status.categorias];
+    lines.forEach((line) => {
+      const ritmo = roundCurrency((line.realizado / Math.min(day, total)) * total + line.comprometido);
+      if (line.usado > line.limite) {
+        limits.push({ id: line.id, categoria: line.categoria, limite: line.limite, valor: line.usado, tipo: 'estourado' });
+      } else if (ritmo > line.limite) {
+        limits.push({ id: line.id, categoria: line.categoria, limite: line.limite, valor: ritmo, tipo: 'ritmo' });
+      }
+    });
+  }
+  return { meses_negativos: negativeMonths, limites: limits };
 }

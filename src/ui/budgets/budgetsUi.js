@@ -22,6 +22,7 @@ import {
 import { currentCompetenceKey } from '../../core/dates.js';
 import { formatCurrency } from '../../core/formatters.js';
 import { formatCompetenceLabel } from '../../core/i18n.js';
+import { buildPlanAlerts, suggestCategoryLimits, variableCategoryAverages } from '../../domain/planning.js';
 import { buildPlanSnapshots, parsePlanAmount, PLAN_DEFAULT_MONTHS, PLAN_MONTH_OPTIONS, projectPlan, renderPlanView } from './planCard.js';
 
 export const BUDGETS_TAB = 'orcamentos';
@@ -283,7 +284,7 @@ export function renderBudgetsView(state = {}) {
       </div>`;
   }
   if (isPlan) {
-    return `${header}${renderPlanView({ plan: state.plan, result: state.planResult, saving: state.saving, unavailable: state.planUnavailable })}`;
+    return `${header}${renderPlanView({ plan: state.plan, result: state.planResult, saving: state.saving, unavailable: state.planUnavailable, alerts: state.planAlerts, breakdown: state.planBreakdown })}`;
   }
 
   const status = buildBudgetStatus(state.records || [], state.budgets || [], competence);
@@ -333,6 +334,10 @@ export function installBudgetsUi(target = globalThis, options = {}) {
   const getRecords = options.getRecords || (() => (Array.isArray(target.allRecords) ? target.allRecords : []));
   const getMonthModel = options.getMonthModel || ((month) => target.getDashboardUnfilteredMonthModel?.(month) || null);
   const getCurrentCompetence = options.getCurrentCompetence || (() => currentCompetenceKey());
+  const getToday = options.getToday || (() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
 
   const state = {
     competence: currentCompetenceKey(),
@@ -370,7 +375,21 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     }
     if (!planSnapshots) return { planUnavailable: true, planResult: null };
     const planResult = projectPlan({ snapshots: planSnapshots, budgets: state.budgets, currentCompetence, months: state.plan.months, ceiling: state.plan.ceiling, startMonth: state.plan.startMonth });
-    return { planUnavailable: false, planResult };
+    let planAlerts = null;
+    try {
+      planAlerts = buildPlanAlerts({ projection: planResult, records: getRecords(), budgets: state.budgets, currentCompetence, today: getToday() });
+    } catch (error) {
+      target.financeApp?.resilience?.errorReporter?.report?.({ error, operation: 'budgets_plan_alerts' });
+    }
+    const planBreakdown = planResult.simulacao
+      ? suggestCategoryLimits({
+        averages: variableCategoryAverages(planSnapshots, currentCompetence),
+        ceiling: planResult.simulacao.teto_variaveis,
+        budgets: state.budgets,
+        competence: planResult.simulacao.teto_inicio
+      })
+      : null;
+    return { planUnavailable: false, planResult, planAlerts, planBreakdown };
   }
 
   function paint() {
@@ -379,6 +398,32 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     const records = getRecords();
     el.innerHTML = renderBudgetsView({ ...state, ...planState(), records, categories: collectCategoryNames(records) });
     target.lucide?.createIcons?.();
+  }
+
+  async function saveCategoryLimits() {
+    const uid = getUid();
+    const service = getService();
+    const { planResult, planBreakdown } = planState();
+    const start = planResult?.simulacao?.teto_inicio;
+    const items = (planBreakdown?.categorias || []).filter((item) => item.pode_salvar && item.sugerido > 0);
+    if (!uid || !service || !start || !items.length) return;
+    state.saving = true;
+    paint();
+    let saved = 0;
+    try {
+      // Um limite por vez: se um falhar, os anteriores ficam salvos e a mensagem diz quantos.
+      for (const item of items) {
+        await service.saveBudgetLimit(uid, { scope: BUDGET_SCOPES.CATEGORY, category_name: item.nome, competence: start, amount: item.sugerido });
+        saved += 1;
+      }
+      state.plan = { ...state.plan, message: { type: 'success', text: `Limites salvos para ${saved} categorias.` } };
+    } catch (error) {
+      state.plan = { ...state.plan, message: { type: 'error', text: saved ? `Salvei ${saved} de ${items.length} limites. Tente de novo para os demais.` : errorText(error) } };
+      target.financeApp?.resilience?.errorReporter?.report?.({ error, operation: 'budgets_plan_save_categories' });
+    } finally {
+      state.saving = false;
+      paint();
+    }
   }
 
   function simulate(formElement) {
@@ -567,7 +612,7 @@ export function installBudgetsUi(target = globalThis, options = {}) {
       closeDetail();
       return;
     }
-    const el = event.target?.closest?.('[data-budget-view],[data-plan-clear],[data-plan-save],[data-budget-detail],[data-budget-detail-close],[data-budget-edit],[data-budget-delete],[data-budget-delete-confirm],[data-budget-delete-cancel],[data-budget-retry]');
+    const el = event.target?.closest?.('[data-budget-view],[data-plan-clear],[data-plan-save],[data-plan-save-categories],[data-budget-detail],[data-budget-detail-close],[data-budget-edit],[data-budget-delete],[data-budget-delete-confirm],[data-budget-delete-cancel],[data-budget-retry]');
     if (!el) return;
     if (el.hasAttribute('data-budget-view')) {
       const next = el.getAttribute('data-budget-view') === BUDGET_VIEWS.PLAN ? BUDGET_VIEWS.PLAN : BUDGET_VIEWS.LIMITS;
@@ -581,6 +626,8 @@ export function installBudgetsUi(target = globalThis, options = {}) {
     } else if (el.hasAttribute('data-plan-clear')) {
       state.plan = { ...state.plan, ceiling: null, ceilingInput: '', startMonth: '', message: null };
       paint();
+    } else if (el.hasAttribute('data-plan-save-categories')) {
+      saveCategoryLimits();
     } else if (el.hasAttribute('data-plan-save')) {
       savePlan();
     } else if (el.hasAttribute('data-budget-detail-close')) {

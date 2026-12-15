@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { installBudgetsUi, renderBudgetsView } from '../../src/ui/budgets/budgetsUi.js';
 import { buildPlanSnapshots, ceilingAboveAverage, parsePlanAmount, projectPlan, renderPlanView } from '../../src/ui/budgets/planCard.js';
-import { computeProjection } from '../../src/domain/planning.js';
+import { buildPlanAlerts, computeProjection, suggestCategoryLimits, variableCategoryAverages } from '../../src/domain/planning.js';
 import { buildProjection } from '../../services/whatsapp-api/src/planning.js';
 import { ES_ES } from '../../src/i18n/es-ES.js';
 
@@ -86,6 +86,114 @@ describe('plano: calculo compartilhado', () => {
     expect(parsePlanAmount('€ 3.000')).toBe(3000);
     expect(parsePlanAmount('')).toBeNull();
     expect(Number.isNaN(parsePlanAmount('abc'))).toBe(true);
+  });
+});
+
+describe('plano: onde cortar e alertas', () => {
+  // Categorias ficticias: Mercado 1200 e Lazer 800 de variaveis; Aluguel fixo.
+  function model(month) {
+    const closed = month < CURRENT;
+    return {
+      incomes: [{ amount: 5000 }],
+      expenses: [
+        { status: 'Em aberto', amount: 1000, macro_category: 'FIXO', category_name: 'Aluguel' },
+        ...(closed ? [
+          { status: 'Pago', amount: 1200, category_name: 'Mercado' },
+          { status: 'Pago', amount: 800, category_name: 'Lazer' },
+          { status: 'Pago', amount: 50 }
+        ] : [])
+      ]
+    };
+  }
+  const snapshots = buildPlanSnapshots({ getMonthModel: model, uid: 'alice', currentCompetence: CURRENT });
+
+  it('media de variaveis por categoria, sem fixas', () => {
+    expect(variableCategoryAverages(snapshots, CURRENT)).toEqual([
+      { nome: 'Mercado', media: 1200 },
+      { nome: 'Lazer', media: 800 },
+      { nome: 'Sem categoria', media: 50 }
+    ]);
+  });
+
+  it('sugere limites proporcionais ao teto e marca media acima do limite atual', () => {
+    const budgets = [{ id: 'cat_lazer', scope: 'category', category_name: 'Lazer', limits: { '2026-12': 500 } }];
+    const result = suggestCategoryLimits({ averages: variableCategoryAverages(snapshots, CURRENT), ceiling: 1025, budgets, competence: '2027-01' });
+    expect(result.media_total).toBe(2050);
+    expect(result.corte_mensal).toBe(1025);
+    expect(result.categorias.map((item) => item.sugerido)).toEqual([600, 400, 25]);
+    expect(result.categorias[1]).toMatchObject({ nome: 'Lazer', limite_atual: 500, media_passa_limite: true });
+    expect(result.categorias[2].pode_salvar).toBe(false);
+    // Teto acima da media: nada a cortar, sugerido = media.
+    expect(suggestCategoryLimits({ averages: [{ nome: 'Mercado', media: 100 }], ceiling: 500 }).corte_mensal).toBe(0);
+  });
+
+  it('alertas: meses negativos e limites estourados ou no ritmo de estourar', () => {
+    const projection = { status: 'ok', tem_plano: false, meses: [
+      { competencia: '2026-11', realizado: true, saldo_sem_ajuste: -50 },
+      { competencia: '2026-12', realizado: false, saldo_sem_ajuste: -10 },
+      { competencia: '2027-01', realizado: false, saldo_sem_ajuste: 300 }
+    ] };
+    const records = [
+      { type: 'saida', status: 'Pago', amount: 300, category_name: 'Lazer', competence: '2026-12' },
+      { type: 'saida', status: 'Pago', amount: 700, category_name: 'Mercado', competence: '2026-12' }
+    ];
+    const budgets = [
+      { id: 'cat_lazer', scope: 'category', category_name: 'Lazer', limits: { '2026-12': 500 } },
+      { id: 'cat_mercado', scope: 'category', category_name: 'Mercado', limits: { '2026-12': 600 } }
+    ];
+    const alerts = buildPlanAlerts({ projection, records, budgets, currentCompetence: CURRENT, today: '2026-12-15' });
+    expect(alerts.meses_negativos).toEqual([{ competencia: '2026-12', saldo: -10 }]);
+    expect(alerts.limites).toEqual([
+      { id: 'cat_mercado', categoria: 'Mercado', limite: 600, valor: 700, tipo: 'estourado' },
+      { id: 'cat_lazer', categoria: 'Lazer', limite: 500, valor: 620, tipo: 'ritmo' }
+    ]);
+    // Sem dia valido (ou outro mes), so os meses.
+    expect(buildPlanAlerts({ projection, records, budgets, currentCompetence: CURRENT, today: '2027-01-02' }).limites).toEqual([]);
+  });
+
+  it('render: bloco Atencao e o quadro de onde cortar', () => {
+    const result = projectPlan({ snapshots, currentCompetence: CURRENT, ceiling: 1025 });
+    const breakdown = suggestCategoryLimits({ averages: variableCategoryAverages(snapshots, CURRENT), ceiling: 1025, competence: CURRENT });
+    const alerts = { meses_negativos: [{ competencia: '2027-02', saldo: -20 }], limites: [{ id: 'total', categoria: '', limite: 900, valor: 950, tipo: 'ritmo' }] };
+    const html = renderPlanView({ plan: { months: 6, ceiling: 1025 }, result, alerts, breakdown });
+    expect(html).toContain('data-plan-attention="alert"');
+    expect(html).toContain('Meses que fecham negativos');
+    expect(html).toContain('Orçamento total');
+    expect(html).toContain('No ritmo atual');
+    expect(html).toContain('data-plan-breakdown');
+    expect(html.match(/data-plan-category/g)).toHaveLength(3);
+    expect(html).toContain('Para caber no teto, corte');
+    expect(html).toContain('data-plan-save-categories');
+    const ok = renderPlanView({ plan: { months: 6 }, result: projectPlan({ snapshots, currentCompetence: CURRENT }), alerts: { meses_negativos: [], limites: [] } });
+    expect(ok).toContain('Tudo no azul');
+    expect(ok).not.toContain('data-plan-breakdown');
+  });
+
+  it('salvar limites sugeridos grava cada categoria a partir do mes escolhido', async () => {
+    const fake = fakeWindow();
+    let listener;
+    const service = { subscribeBudgets: (uid, cb) => { listener = cb; return vi.fn(); }, saveBudgetLimit: vi.fn(async () => ({})), deleteBudget: vi.fn() };
+    installBudgetsUi(fake.target, { getService: () => service, getUid: () => 'alice', getMonthModel: model, getCurrentCompetence: () => CURRENT, getToday: () => '2026-12-15' });
+    fake.target.renderOrcamentos();
+    listener([]);
+    fake.click({ 'data-budget-view': 'plano' });
+    fake.inputs['plan-ceiling'].value = '1025';
+    fake.inputs['plan-start'].value = '2027-01';
+    fake.submitPlan();
+    fake.click({ 'data-plan-save-categories': '' });
+    await flush();
+    expect(service.saveBudgetLimit.mock.calls).toEqual([
+      ['alice', { scope: 'category', category_name: 'Mercado', competence: '2027-01', amount: 600 }],
+      ['alice', { scope: 'category', category_name: 'Lazer', competence: '2027-01', amount: 400 }]
+    ]);
+    expect(fake.view.innerHTML).toContain('Limites salvos para 2 categorias.');
+  });
+
+  it('textos em espanhol', () => {
+    expect(translateText('No ritmo atual: 950,00 € de 900,00 €')).toBe('Al ritmo actual: 950,00 € de 900,00 €');
+    expect(translateText('limite atual 500,00 € · média passa do limite')).toBe('límite actual 500,00 € · el promedio supera el límite');
+    expect(translateText('Para caber no teto, corte 1.025,00 € por mês nos gastos variáveis.')).toBe('Para caber en el tope, recorta 1.025,00 € al mes en gastos variables.');
+    ['Tudo no azul', 'Meses que fecham negativos:', 'Salvar limites sugeridos por categoria', 'Orçamento total'].forEach((text) => expect(ES_ES.messages[text]).toBeTruthy());
   });
 });
 
