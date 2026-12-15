@@ -15,6 +15,7 @@ import { ES_CATEGORIES } from './confirmationText.js';
 import { addDays, isDate } from './dates.js';
 import { formatMoney, roundCurrency } from './money.js';
 import { activeFinanceRecords, buildResumo, EXPENSE_OPEN_STATUSES, toPublicRecord } from './queries.js';
+import { planSummaryLine } from './planning.js';
 
 export const OVERDUE_LOOKBACK_DAYS = 7;
 export const SUMMARY_DAYS = 3;
@@ -119,7 +120,7 @@ function budgetMessage(line, threshold, { es }) {
   return { texto: `${texto}\n\n${stopFooter(es)}`, parametros: [name, percentText(line.percentual), used, limit] };
 }
 
-function summaryMessage(previous, commitments, { es }) {
+function summaryMessage(previous, commitments, { es, planLine = '' }) {
   const f = previous.formatado;
   const month = monthYear(previous.competencia);
   const lines = es
@@ -128,6 +129,8 @@ function summaryMessage(previous, commitments, { es }) {
   if (previous.despesas_em_aberto > 0) {
     lines.push(es ? `• Aún pendiente de ese mes: ${f.despesas_em_aberto}` : `• Ainda em aberto daquele mês: ${f.despesas_em_aberto}`);
   }
+  // Plano salvo (orcamento total): meta de sobra x o que sobrou.
+  if (planLine) lines.push(planLine);
   if (commitments.quantidade > 0) {
     lines.push(es
       ? `Compromisos de este mes: ${commitments.total_formatado} en ${commitments.quantidade} ${commitments.quantidade === 1 ? 'factura' : 'facturas'}.`
@@ -140,11 +143,13 @@ function summaryMessage(previous, commitments, { es }) {
 /**
  * @param input {
  *   records, budgets, settings (resolveNotificationSettings), locale,
- *   today (YYYY-MM-DD no fuso do usuario), competence (YYYY-MM atual), alreadySent: Set<dedupKey>
+ *   today (YYYY-MM-DD no fuso do usuario), competence (YYYY-MM atual), alreadySent: Set<dedupKey>,
+ *   snapshots (opcional): resumos mensais do Dashboard, para a linha do plano no resumo do mes;
+ *   planBudgets (opcional): orcamentos para a linha do plano (padrao: budgets)
  * }
  * @returns [{ tipo, chaves: [dedupKey], texto, parametros: [string] }]
  */
-export function buildUserAlerts({ records = [], budgets = [], settings, locale = 'pt-BR', today, competence, alreadySent = new Set() }) {
+export function buildUserAlerts({ records = [], budgets = [], settings, locale = 'pt-BR', today, competence, alreadySent = new Set(), snapshots = [], planBudgets = budgets }) {
   const es = isSpanish(locale);
   const out = [];
   const fresh = (key) => !alreadySent.has(key);
@@ -198,7 +203,10 @@ export function buildUserAlerts({ records = [], budgets = [], settings, locale =
         out.push({
           tipo: 'monthly_summary',
           chaves: [key],
-          ...summaryMessage(resumo, { quantidade: pending.length, total_formatado: formatMoney(total) }, { es })
+          ...summaryMessage(resumo, { quantidade: pending.length, total_formatado: formatMoney(total) }, {
+            es,
+            planLine: planSummaryLine({ snapshot: snapshots.find((item) => item?.competence === previous), budgets: planBudgets, competence: previous, today, locale })
+          })
         });
       }
     }

@@ -3,7 +3,7 @@ import { resolveNotificationSettings, SEND_HOUR_MAX } from '../../../src/core/no
 import { currentCompetence, todayIn } from './dates.js';
 import { ApiError, badRequest } from './errors.js';
 import { runWithCurrency } from './money.js';
-import { buildUserAlerts, stopAlertsReply } from './notifications.js';
+import { buildUserAlerts, stopAlertsReply, SUMMARY_DAYS } from './notifications.js';
 import { hashPhone } from './phoneLinks.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
 
@@ -115,17 +115,25 @@ export function createNotificationService({
 
     const competence = currentCompetence(current, prefs.time_zone);
     // Mes anterior (resumo mensal) em diante + contas em aberto de qualquer epoca (vencidas).
-    const [records, budgets] = await Promise.all([
-      store.listFinanceRecords(uid, { from: shiftCompetence(competence, -1) }),
-      settings.budget_enabled && typeof store.listBudgets === 'function' ? store.listBudgets(uid) : []
+    // Dias do resumo mensal: le tambem o resumo do mes anterior (linha do plano).
+    const summaryDays = settings.monthly_summary_enabled && Number(today.slice(8, 10)) <= SUMMARY_DAYS;
+    const previous = shiftCompetence(competence, -1);
+    const [records, budgets, snapshots] = await Promise.all([
+      store.listFinanceRecords(uid, { from: previous }),
+      (settings.budget_enabled || summaryDays) && typeof store.listBudgets === 'function' ? store.listBudgets(uid) : [],
+      summaryDays && typeof store.listMonthlySnapshots === 'function'
+        ? store.listMonthlySnapshots(uid, { from: previous, to: previous }).catch(() => [])
+        : []
     ]);
+    // Orcamento por categoria so entra nos alertas se o usuario ligou os alertas de orcamento.
+    const alertBudgets = settings.budget_enabled ? budgets : [];
     // Primeiro sem filtro para saber as chaves candidatas; depois so as ainda nao enviadas.
-    const candidates = await runWithCurrency(prefs.currency, () => buildUserAlerts({ records, budgets, settings, locale: prefs.locale, today, competence }));
+    const candidates = await runWithCurrency(prefs.currency, () => buildUserAlerts({ records, budgets: alertBudgets, planBudgets: budgets, snapshots, settings, locale: prefs.locale, today, competence }));
     const keys = [...new Set(candidates.flatMap((alert) => alert.chaves))];
     const sent = keys.length ? await store.getNotificationDeliveries(keys.map((key) => deliveryId(uid, key))) : new Map();
     const alreadySent = new Set(keys.filter((key) => sent.has(deliveryId(uid, key))));
     const alerts = alreadySent.size
-      ? await runWithCurrency(prefs.currency, () => buildUserAlerts({ records, budgets, settings, locale: prefs.locale, today, competence, alreadySent }))
+      ? await runWithCurrency(prefs.currency, () => buildUserAlerts({ records, budgets: alertBudgets, planBudgets: budgets, snapshots, settings, locale: prefs.locale, today, competence, alreadySent }))
       : candidates;
 
     const open = windowOpen(link, current.getTime());

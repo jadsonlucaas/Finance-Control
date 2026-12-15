@@ -125,6 +125,20 @@ describe('alertas: montagem (notifications.js)', () => {
     expect(runWithCurrency('EUR', () => buildUserAlerts({ records: month, settings: summarySettings, locale: 'es-ES', today: '2026-11-04', competence: '2026-11' }))).toEqual([]);
   });
 
+  it('resumo mensal ganha a linha do plano (meta de sobra x sobrou) quando ha orcamento total', () => {
+    const summarySettings = resolveNotificationSettings({ ...ON, due_soon_enabled: false, overdue_enabled: false, budget_enabled: false });
+    const month = [expense('o1', { competence: '2026-10', amount: 500, status: 'Pago' })];
+    const snapshots = [{ competence: '2026-10', entradas: { total: 3000 }, saidas: { total: 2600, fixas: 1000, parcelas: 0, regras_percentuais: 0, variaveis: 1600 }, categorias: [] }];
+    const planBudgets = [{ id: 'total', scope: 'total', limits: { '2026-10': 2500 } }];
+    const alerts = runWithCurrency('EUR', () => buildUserAlerts({ records: month, budgets: [], planBudgets, snapshots, settings: summarySettings, locale: 'es-ES', today: '2026-11-02', competence: '2026-11' }));
+    expect(alerts[0].texto).toContain('🎯 Plan: meta de ahorro 500,00 €, te sobró +400,00 € ⚠️');
+    const pt = runWithCurrency('BRL', () => buildUserAlerts({ records: month, planBudgets, snapshots, settings: summarySettings, today: '2026-11-02', competence: '2026-11' }));
+    expect(pt[0].texto).toContain('🎯 Plano: meta de sobra R$ 500,00, sobrou +R$ 400,00 ⚠️');
+    // Sem plano (ou sem resumo): sem linha.
+    const none = runWithCurrency('BRL', () => buildUserAlerts({ records: month, snapshots, settings: summarySettings, today: '2026-11-02', competence: '2026-11' }));
+    expect(none[0].texto).not.toContain('🎯');
+  });
+
   it('hora local e templates', () => {
     expect(localHour(new Date('2026-11-14T13:00:00Z'), 'America/Manaus')).toBe(9);
     expect(localHour(new Date('2026-11-14T13:00:00Z'), 'Europe/Madrid')).toBe(14);

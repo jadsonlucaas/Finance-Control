@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../../services/whatsapp-api/src/app.js';
 import { createMemoryStore } from '../../../services/whatsapp-api/src/memoryStore.js';
 import { createPhoneResolver, parsePhoneLinks } from '../../../services/whatsapp-api/src/phoneLinks.js';
-import { buildProjection, monthFromUserText, parseCuts, parseMonthText, resolveProjectionRequest, variableAverage, snapshotFigures } from '../../../services/whatsapp-api/src/planning.js';
+import { buildPlanFollowUp, buildProjection, monthFromUserText, parseCuts, parseMonthText, resolveProjectionRequest, variableAverage, snapshotFigures } from '../../../services/whatsapp-api/src/planning.js';
 
 const API_KEY = 'test-key-123';
 const PHONE = '+55 11 98888 7777';
@@ -180,5 +180,44 @@ describe('whatsapp-api: planejamento', () => {
     const response = await call('planejamento/diagnostico', {});
     expect(response.status).toBe(200);
     expect(response.body.status).toBe('sem_resumo');
+  });
+});
+
+describe('planejamento: acompanhamento do plano', () => {
+  // Dez/26: entradas 4000, compromissos 800, variaveis 1000; orcamento total 2600 => teto 1800.
+  const BUDGET = { total: { scope: 'total', limits: { '2026-12': 2600 } } };
+
+  it('mes atual: quanto foi, quanto resta por dia, meta de sobra', async () => {
+    const { call } = setup({ snapshots: HISTORY, budgets: BUDGET });
+    const response = await call('planejamento/acompanhamento', {});
+    expect(response.status).toBe(200);
+    const data = response.body.dados || response.body;
+    expect(data).toMatchObject({ status: 'ok', competencia: '2026-12', teto_variaveis: 1800, variaveis: 1000, disponivel: 800, dias_restantes: 18, meta_sobra: 1400, estado: 'alerta', ritmo_variaveis: 2214.29 });
+    expect(data.resposta_usuario).toContain('Variáveis: R$ 1.000,00 de R$ 1.800,00 ⚠️');
+    expect(data.resposta_usuario).toContain('No ritmo atual, o mês fecharia com R$ 2.214,29');
+    expect(data.resposta_usuario).toContain('Restam R$ 800,00 para 18 dias');
+  });
+
+  it('no ritmo de passar do teto vira alerta; limites de categoria estourados aparecem', () => {
+    const records = [{ type: 'saida', status: 'Pago', amount: 300, category_name: 'Lazer', competence: '2026-12' }];
+    const budgets = [{ id: 'total', scope: 'total', limits: { '2026-12': 2000 } }, { id: 'cat_lazer', scope: 'category', category_name: 'Lazer', limits: { '2026-12': 200 } }];
+    const result = buildPlanFollowUp({ snapshots: HISTORY, budgets, records, currentCompetence: '2026-12', today: '2026-12-14', locale: 'es-ES' });
+    expect(result.estado).toBe('alerta');
+    expect(result.limites_categoria).toEqual([{ id: 'cat_lazer', categoria: 'Lazer', limite: 200, valor: 300, tipo: 'estourado' }]);
+    expect(result.resposta_usuario).toContain('Al ritmo actual');
+    expect(result.resposta_usuario).toContain('• Ocio: R$ 300,00 de R$ 200,00 🔴');
+  });
+
+  it('sem plano salvo ou sem resumo: explica o que fazer, sem numeros', async () => {
+    const { call } = setup({ snapshots: HISTORY });
+    const data = (await call('planejamento/acompanhamento', {})).body;
+    expect((data.dados || data).status).toBe('sem_plano');
+    expect(buildPlanFollowUp({ snapshots: [], budgets: [{ id: 'total', scope: 'total', limits: { '2026-12': 1 } }], currentCompetence: '2026-12', today: '2026-12-14' }).status).toBe('sem_resumo');
+  });
+
+  it('isolamento: telefone nao vinculado nao le o plano de ninguem', async () => {
+    const { call } = setup({ snapshots: HISTORY, budgets: BUDGET });
+    const response = await call('planejamento/acompanhamento', { telefone: '+34 600 000 000' });
+    expect(response.status).toBe(403);
   });
 });
