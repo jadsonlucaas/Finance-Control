@@ -2,6 +2,8 @@ import { normalizeCompetenceKey } from '../../core/dates.js';
 import { roundCurrency } from '../../core/money.js';
 import { buildHourPeriodSummary } from '../../domain/hourPeriodSummary.js';
 import { CalculateWorkSession, ResolveEffectiveSalary, formatMinutesToClock } from '../../domain/hours.js';
+import { getFixedBrazilHolidayDates } from '../../domain/dsr.js';
+import { isSaturdayOrHolidayDate } from '../../domain/workSession.js';
 import {
   buildEntradaPayload,
   buildInstallmentSaidaPayloads,
@@ -394,10 +396,17 @@ function buildHourRecord(input = {}, context = {}, records = []) {
     occurredDate: input.occurredDate || input.occurred_date || '',
     salaryBase: resolveSalaryBase(input, records)
   };
+  // A tela informa specialDay (inclui feriados cadastrados); sem isso, vale sabado + feriados fixos.
+  if (typeof commandInput.specialDay !== 'boolean') {
+    const year = Number(String(commandInput.occurredDate).slice(0, 4)) || 0;
+    commandInput.specialDay = isSaturdayOrHolidayDate(commandInput.occurredDate, year ? getFixedBrazilHolidayDates(year) : []);
+  }
   const session = CalculateWorkSession(commandInput);
   if (!session.isValid) return { session, record: null };
   const hours = roundCurrency(session.netMinutes / 60);
   const amount = roundCurrency(session.calculatedValueCents / 100);
+  // Sabado/feriado: o valor vem da divisao 110%/150%; o percentual gravado e o da primeira faixa.
+  const splitPercentage = session.overtimeSplitMode === 'special-day-progressive' ? 110 : undefined;
   return {
     session,
     record: {
@@ -434,8 +443,10 @@ function buildHourRecord(input = {}, context = {}, records = []) {
       monthly_hours_reference: input.monthlyHours || input.monthly_hours_reference || 220,
       bank_nature: input.bankNature || input.bank_nature || 'Debito',
       bank_minutes: session.bankMinutes,
-      overtime_percentage: input.overtimePercentage ?? input.percentual ?? input.percentage ?? 0,
-      percentualUsado: input.overtimePercentage ?? input.percentual ?? input.percentage ?? 0,
+      overtime_percentage: splitPercentage ?? input.overtimePercentage ?? input.percentual ?? input.percentage ?? 0,
+      percentualUsado: splitPercentage ?? input.overtimePercentage ?? input.percentual ?? input.percentage ?? 0,
+      overtime_split_mode: session.overtimeSplitMode || '',
+      overtime_breakdown: (session.overtimeBreakdown || []).map(({ valueCents, ...segment }) => segment),
       base_hourly_rate_cents: session.baseHourlyRateCents,
       calculated_value_cents: session.calculatedValueCents,
       financial_hour_value: hours > 0 ? roundCurrency(amount / hours) : 0,

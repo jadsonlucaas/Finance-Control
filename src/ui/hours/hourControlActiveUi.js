@@ -112,11 +112,20 @@ function syncPersonOptions(target) {
     .join('');
 }
 
+function isSpecialDay(target, date = '') {
+  if (!date) return false;
+  // Funcao do app considera tambem os feriados cadastrados pelo usuario.
+  if (typeof target.isSaturdayOrHoliday === 'function') return target.isSaturdayOrHoliday(date) === true;
+  return getEngine(target).isSaturdayOrHolidayDate?.(date, []) === true;
+}
+
 function formInput(target) {
+  const occurredDate = byId(target, 'hour-date')?.value || '';
   return {
+    specialDay: isSpecialDay(target, occurredDate),
     person: byId(target, 'hour-person')?.value || '',
     competence: byId(target, 'hour-competence')?.value || '',
-    occurredDate: byId(target, 'hour-date')?.value || '',
+    occurredDate,
     startTime: byId(target, 'hour-start')?.value || '',
     endTime: byId(target, 'hour-end')?.value || '',
     breakStartTime: byId(target, 'hour-break-start')?.value || '',
@@ -163,6 +172,12 @@ function updatePreview(target) {
 
   if (natureWrap) natureWrap.classList.toggle('hidden', input.hourControlType !== 'Banco de Horas');
   if (percentageWrap) percentageWrap.classList.toggle('hidden', input.hourControlType !== 'Hora Extra');
+  const percentageInput = byId(target, 'hour-percentage');
+  if (percentageInput) {
+    // Sabado/feriado usa a divisao fixa 110%/150%; o percentual digitado nao entra na conta.
+    percentageInput.disabled = input.hourControlType === 'Hora Extra' && input.specialDay;
+    percentageInput.title = percentageInput.disabled ? 'Sábado/feriado: 8h a 110% e o restante a 150%' : '';
+  }
   if (quantityInput) quantityInput.value = quantity ? quantity.toFixed(2) : '';
   if (salaryInput) salaryInput.value = salaryBase ? salaryBase.toFixed(2) : '';
   if (!preview) return;
@@ -183,7 +198,11 @@ function updatePreview(target) {
   const total = roundCurrency((session.calculatedValueCents || 0) / 100);
   const hourBase = roundCurrency((session.baseHourlyRateCents || 0) / 100);
   const hourValue = quantity > 0 ? roundCurrency(total / quantity) : 0;
-  preview.innerHTML = `<div class="time-metric-card"><p class="text-xs uppercase tracking-[0.16em] text-textSecondary">Memoria de calculo da H.E.</p><div class="entry-consolidated-grid mt-3"><div><p class="text-xs text-textSecondary">Horas brutas</p><p class="text-lg font-semibold text-textPrimary">${gross}</p></div><div><p class="text-xs text-textSecondary">Intervalo</p><p class="text-lg font-semibold text-warn">-${interval}</p></div><div><p class="text-xs text-textSecondary">Horas liquidas</p><p class="text-lg font-semibold text-accent">${net}</p></div><div><p class="text-xs text-textSecondary">Valor hora normal</p><p class="text-lg font-semibold text-textPrimary">${fmt(target, hourBase)}</p></div><div><p class="text-xs text-textSecondary">Valor hora extra</p><p class="text-lg font-semibold text-success">${fmt(target, hourValue)}</p></div><div><p class="text-xs text-textSecondary">Total</p><p class="text-lg font-semibold text-success">${fmt(target, total)}</p></div></div></div>`;
+  const breakdown = Array.isArray(session.overtimeBreakdown) ? session.overtimeBreakdown : [];
+  const splitHtml = session.overtimeSplitMode === 'special-day-progressive'
+    ? `<div class="mt-3 space-y-1" data-hour-split-preview>${breakdown.map((segment) => `<div class="text-xs text-textSecondary flex justify-between gap-3"><span>${escapeHtml(segment.label)}</span><span>${escapeHtml(segment.hoursFormatted)} • ${fmt(target, segment.total)}</span></div>`).join('')}<p class="text-xs text-textSecondary mt-2">Sábado/feriado: primeiras 8h a 110% e excedente a 150%.</p></div>`
+    : '';
+  preview.innerHTML = `<div class="time-metric-card"><p class="text-xs uppercase tracking-[0.16em] text-textSecondary">Memoria de calculo da H.E.</p><div class="entry-consolidated-grid mt-3"><div><p class="text-xs text-textSecondary">Horas brutas</p><p class="text-lg font-semibold text-textPrimary">${gross}</p></div><div><p class="text-xs text-textSecondary">Intervalo</p><p class="text-lg font-semibold text-warn">-${interval}</p></div><div><p class="text-xs text-textSecondary">Horas liquidas</p><p class="text-lg font-semibold text-accent">${net}</p></div><div><p class="text-xs text-textSecondary">Valor hora normal</p><p class="text-lg font-semibold text-textPrimary">${fmt(target, hourBase)}</p></div><div><p class="text-xs text-textSecondary">Valor hora extra</p><p class="text-lg font-semibold text-success">${fmt(target, hourValue)}</p></div><div><p class="text-xs text-textSecondary">Total</p><p class="text-lg font-semibold text-success">${fmt(target, total)}</p></div></div>${splitHtml}</div>`;
 }
 
 function currentFilters(target) {

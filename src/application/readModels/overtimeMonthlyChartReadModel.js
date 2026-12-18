@@ -106,12 +106,22 @@ export function buildOvertimeMonthlyChart(input = {}) {
     const bucket = buckets.get(key);
     const minutes = overtimeMinutes(record);
     const amount = overtimeAmount(record);
-    const band = bucket.bands[getOvertimeBand(record)];
     bucket.minutes += minutes;
     bucket.amount += amount;
     bucket.count += 1;
-    band.minutes += minutes;
-    band.amount += amount;
+    // Sabado/feriado grava a divisao (110% ate 8h, 150% no excedente): cada parte vai para a sua faixa.
+    const segments = Array.isArray(record.overtime_breakdown) ? record.overtime_breakdown.filter((segment) => number(segment?.minutes) > 0 || number(segment?.quantity) > 0) : [];
+    if (segments.length) {
+      segments.forEach((segment) => {
+        const band = bucket.bands[getOvertimeBand({ overtime_percentage: segment.percentage })];
+        band.minutes += Number.isInteger(segment.minutes) ? segment.minutes : Math.round(number(segment.quantity) * 60);
+        band.amount += number(segment.total);
+      });
+    } else {
+      const band = bucket.bands[getOvertimeBand(record)];
+      band.minutes += minutes;
+      band.amount += amount;
+    }
   });
 
   const byCompetence = new Map(competenceWindow.map((competence) => [competence, {

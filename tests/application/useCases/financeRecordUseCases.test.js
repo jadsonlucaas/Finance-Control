@@ -308,6 +308,63 @@ describe('hour entry use cases and server-side simulation', () => {
       .toEqual(expect.arrayContaining(['finance_record.create_hour_entry', 'finance_record.update_hour_entry']));
   });
 
+  it('splits Saturday/holiday overtime: first 8h at 110% and the rest at 150%', async () => {
+    const dependencies = deps([
+      { id: 'p1', type: 'pessoa', person: 'Jadson', salary_base: 2200, owner_uid: 'user-1' }
+    ]);
+    // 2026-07-25 e sabado; 10h liquidas com valor-hora de R$ 10,00.
+    const saturday = await CreateHourEntry({
+      input: { person: 'Jadson', competence: '2026-08', occurredDate: '2026-07-25', startTime: '08:00', endTime: '19:00', breakStartTime: '12:00', breakEndTime: '13:00', hourControlType: 'Hora Extra', overtimePercentage: 60 },
+      context: context(),
+      dependencies,
+      now
+    });
+    expect(saturday.data).toMatchObject({
+      net_minutes: 600,
+      financial_total: 218,
+      overtime_percentage: 110,
+      overtime_split_mode: 'special-day-progressive'
+    });
+    expect(saturday.data.overtime_breakdown).toEqual([
+      expect.objectContaining({ percentage: 110, minutes: 480, total: 168 }),
+      expect.objectContaining({ percentage: 150, minutes: 120, total: 50 })
+    ]);
+
+    // Feriado fixo (07/09) tambem divide; dia comum usa o percentual informado.
+    const holiday = await CreateHourEntry({
+      input: { person: 'Jadson', competence: '2026-10', occurredDate: '2026-09-07', startTime: '08:00', endTime: '12:00', hourControlType: 'Hora Extra', overtimePercentage: 60 },
+      context: context({ idempotencyKey: 'idem-holiday' }),
+      dependencies,
+      now
+    });
+    expect(holiday.data).toMatchObject({ financial_total: 84, overtime_split_mode: 'special-day-progressive' });
+
+    const weekday = await CreateHourEntry({
+      input: { person: 'Jadson', competence: '2026-08', occurredDate: '2026-07-22', startTime: '18:00', endTime: '20:00', hourControlType: 'Hora Extra', overtimePercentage: 60 },
+      context: context({ idempotencyKey: 'idem-weekday' }),
+      dependencies,
+      now
+    });
+    expect(weekday.data).toMatchObject({ financial_total: 32, overtime_percentage: 60, overtime_split_mode: 'single-rate', overtime_breakdown: [] });
+
+    // A tela pode desligar a regra (specialDay: false) e editar um sabado antigo recalcula com a divisao.
+    const forcedSingle = await CreateHourEntry({
+      input: { person: 'Jadson', competence: '2026-08', occurredDate: '2026-07-25', startTime: '08:00', endTime: '10:00', hourControlType: 'Hora Extra', overtimePercentage: 110, specialDay: false },
+      context: context({ idempotencyKey: 'idem-forced' }),
+      dependencies,
+      now
+    });
+    expect(forcedSingle.data).toMatchObject({ financial_total: 42, overtime_split_mode: 'single-rate' });
+
+    const edited = await UpdateHourEntry({
+      input: { id: forcedSingle.entityId, fields: { endTime: '19:00', breakStartTime: '12:00', breakEndTime: '13:00', specialDay: true } },
+      context: context({ idempotencyKey: 'idem-edit' }),
+      dependencies,
+      now
+    });
+    expect(edited.data).toMatchObject({ net_minutes: 600, financial_total: 218, overtime_split_mode: 'special-day-progressive' });
+  });
+
   it('keeps the hour record persisted when audit append fails after the financial commit', async () => {
     const dependencies = deps([
       { id: 'p1', type: 'pessoa', person: 'Jadson', salary_base: 2200, owner_uid: 'user-1' }

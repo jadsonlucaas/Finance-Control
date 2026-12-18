@@ -411,3 +411,41 @@ test('invalid hour interval is rejected in the active UI before persistence', as
   expect(await readHourRecordsAs(userA)).toHaveLength(0);
   expect(await readHourAuditLogsAs(userA)).toHaveLength(0);
 });
+
+test('Saturday overtime splits the first 8h at 110% and the rest at 150%', async ({ page }) => {
+  test.setTimeout(120_000);
+  const userA = await createActiveAccount('hours-saturday-user-a');
+
+  await page.goto('/', { waitUntil: 'load' });
+  await page.waitForFunction(() => window.__financeFirestoreDb && window.authSdk && window.userAdminSdk);
+  await signIn(page, userA);
+  await openHourControl(page);
+  await openHourModal(page);
+  await page.locator('#hour-person').selectOption(PERSON);
+  await page.locator('#hour-competence').fill(COMPETENCE);
+  await page.locator('#hour-date').fill('2026-06-13'); // sabado
+  await page.locator('#hour-type').selectOption('Hora Extra');
+  await page.locator('#hour-start').fill('08:00');
+  await page.locator('#hour-end').fill('19:00');
+  await page.locator('#hour-break-start').fill('12:00');
+  await page.locator('#hour-break-end').fill('13:00');
+  await page.evaluate(() => window.updateHourControlCalculatedFields?.());
+  await expect(page.locator('#hour-calculation-preview [data-hour-split-preview]')).toContainText('Excedente a 150%');
+  await expect(page.locator('#hour-percentage')).toBeDisabled();
+  await page.locator('#btn-save-hour-control').click();
+  await expect(page.locator('#toast')).toContainText(/horas salvo/i);
+
+  const [record] = await waitHourRecordsAs(userA, 1);
+  // Salario 5.000 / 220 = R$ 22,73/h: 8h a 110% (381,86) + 2h a 150% (113,65).
+  expect(record).toMatchObject({
+    net_minutes: 600,
+    financial_total: 495.51,
+    overtime_split_mode: 'special-day-progressive',
+    overtime_percentage: 110
+  });
+  expect(record.overtime_breakdown.map((segment) => [segment.percentage, segment.minutes])).toEqual([[110, 480], [150, 120]]);
+
+  await page.locator(`[data-open-hour-detail="${PERSON}|${COMPETENCE}"]`).click();
+  await expect(page.locator('#hour-detail-content')).toContainText('líquido 10:00 (10,00 h)');
+  await expect(page.locator('#hour-detail-content')).toContainText('02:00 (2,00 h)');
+});
