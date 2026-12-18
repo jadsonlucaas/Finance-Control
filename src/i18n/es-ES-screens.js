@@ -184,6 +184,7 @@ export const SCREEN_MESSAGES = Object.freeze({
   'Horas extras': 'Horas extra',
   'H.E. recebida': 'H.E. cobrada',
   'Recebido por hora': 'Cobrado por hora',
+  'H.E. outros %': 'H.E. otros %',
   'trab.': 'trab.',
   'Pago em': 'Cobrado en',
   'Trabalhado em': 'Trabajado en',

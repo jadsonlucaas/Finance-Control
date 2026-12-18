@@ -10,6 +10,22 @@ import { getHourEntryCompetence, getHourEntryType } from '../selectors/hourContr
 
 export const OVERTIME_CHART_DEFAULT_MONTHS = 12;
 
+// Faixas de hora extra mostradas separadas no grafico. Percentual fora delas cai em "outros".
+export const OVERTIME_PERCENT_BANDS = ['60', '110', '150'];
+export const OVERTIME_OTHER_BAND = 'outros';
+
+function emptyBands() {
+  return Object.fromEntries([...OVERTIME_PERCENT_BANDS, OVERTIME_OTHER_BAND].map((band) => [band, { minutes: 0, amount: 0 }]));
+}
+
+export function getOvertimeBand(record = {}) {
+  const raw = Number(record.overtime_percentage ?? record.overtimePercentage ?? record.percentualUsado ?? record.percentual);
+  if (!Number.isFinite(raw) || raw <= 0) return OVERTIME_OTHER_BAND;
+  const percent = Math.round((raw > 1 ? raw : raw * 100) * 100) / 100;
+  const band = String(percent);
+  return OVERTIME_PERCENT_BANDS.includes(band) ? band : OVERTIME_OTHER_BAND;
+}
+
 function number(value = 0) {
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : 0;
@@ -86,11 +102,16 @@ export function buildOvertimeMonthlyChart(input = {}) {
     const competence = getHourEntryCompetence(record);
     if (!windowSet.has(competence)) return;
     const key = `${competence}|${record.person || ''}`;
-    if (!buckets.has(key)) buckets.set(key, { competence, person: record.person || '', minutes: 0, amount: 0, count: 0 });
+    if (!buckets.has(key)) buckets.set(key, { competence, person: record.person || '', minutes: 0, amount: 0, count: 0, bands: emptyBands() });
     const bucket = buckets.get(key);
-    bucket.minutes += overtimeMinutes(record);
-    bucket.amount += overtimeAmount(record);
+    const minutes = overtimeMinutes(record);
+    const amount = overtimeAmount(record);
+    const band = bucket.bands[getOvertimeBand(record)];
+    bucket.minutes += minutes;
+    bucket.amount += amount;
     bucket.count += 1;
+    band.minutes += minutes;
+    band.amount += amount;
   });
 
   const byCompetence = new Map(competenceWindow.map((competence) => [competence, {
@@ -101,7 +122,8 @@ export function buildOvertimeMonthlyChart(input = {}) {
     overtimeAmount: 0,
     dsrAmount: 0,
     totalReceived: 0,
-    entriesCount: 0
+    entriesCount: 0,
+    bands: emptyBands()
   }]));
 
   buckets.forEach((bucket) => {
@@ -114,10 +136,15 @@ export function buildOvertimeMonthlyChart(input = {}) {
     row.overtimeAmount = roundCurrency(row.overtimeAmount + amount);
     row.dsrAmount = roundCurrency(row.dsrAmount + dsr);
     row.entriesCount += bucket.count;
+    Object.entries(bucket.bands).forEach(([key, value]) => {
+      row.bands[key].minutes += value.minutes;
+      row.bands[key].amount = roundCurrency(row.bands[key].amount + roundCurrency(value.amount));
+    });
   });
 
   let rows = competenceWindow.map((competence) => {
     const row = byCompetence.get(competence);
+    Object.values(row.bands).forEach((band) => { band.hours = roundCurrency(band.minutes / 60); });
     return {
       ...row,
       hours: roundCurrency(row.minutes / 60),
@@ -134,7 +161,11 @@ export function buildOvertimeMonthlyChart(input = {}) {
     hours: roundCurrency((acc.minutes + row.minutes) / 60),
     overtimeAmount: roundCurrency(acc.overtimeAmount + row.overtimeAmount),
     dsrAmount: roundCurrency(acc.dsrAmount + row.dsrAmount),
-    totalReceived: roundCurrency(acc.totalReceived + row.totalReceived)
+    totalReceived: roundCurrency(acc.totalReceived + row.totalReceived),
+    bands: Object.fromEntries(Object.entries(acc.bands).map(([key, value]) => {
+      const minutes = value.minutes + row.bands[key].minutes;
+      return [key, { minutes, hours: roundCurrency(minutes / 60), amount: roundCurrency(value.amount + row.bands[key].amount) }];
+    }))
   }), emptyTotals());
 
   return {
@@ -150,5 +181,7 @@ export function buildOvertimeMonthlyChart(input = {}) {
 }
 
 function emptyTotals() {
-  return { minutes: 0, hours: 0, overtimeAmount: 0, dsrAmount: 0, totalReceived: 0, averagePerHour: 0 };
+  const bands = emptyBands();
+  Object.values(bands).forEach((band) => { band.hours = 0; });
+  return { minutes: 0, hours: 0, overtimeAmount: 0, dsrAmount: 0, totalReceived: 0, averagePerHour: 0, bands };
 }
