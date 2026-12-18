@@ -65,6 +65,12 @@ export function formatHoursDecimal(hoursDecimal) {
   return formatMinutesToClock(Math.round((Number(hoursDecimal) || 0) * 60));
 }
 
+// Horas em decimal (centesimal), como no holerite: 90 min -> "1,50 h".
+export function formatCentesimalHours(minutes = 0, locale = 'pt-BR') {
+  const total = Math.max(0, Math.round(Number(minutes) || 0));
+  return `${new Intl.NumberFormat(locale || 'pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(total / 60)} h`;
+}
+
 export function parseOvertimePercent(value) {
   const numeric = Number(value);
   if (!Number.isFinite(numeric) || numeric <= 0) return 0;
@@ -465,6 +471,7 @@ export function createWorkSessionEngine() {
     parseTimeToMinutes,
     formatMinutesToClock,
     formatHoursDecimal,
+    formatCentesimalHours,
     normalizeInterval,
     calculateElapsedMinutes,
     validateWorkInterval,

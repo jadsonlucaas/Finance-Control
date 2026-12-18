@@ -319,6 +319,8 @@ test('active users create and edit bank-hour records locally without leaking A -
   await page.locator(`[data-open-hour-detail="${PERSON}|${COMPETENCE}"]`).click();
   await expect(page.locator('#hour-detail-modal')).toBeVisible();
   await expect(page.locator('#hour-detail-content')).toContainText(INITIAL_NOTE);
+  // Liquido tambem em horas decimais (centesimais), como no holerite.
+  await expect(page.locator('#hour-detail-content')).toContainText('líquido 08:00 (8,00 h)');
   await page.locator('[data-edit-hour-control-record]').first().click();
   await expect(page.locator('#hour-control-modal')).toBeVisible();
   await page.locator('#hour-end').fill('18:00');

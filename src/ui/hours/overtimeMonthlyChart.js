@@ -1,6 +1,6 @@
 import { formatCompactCurrency, formatCurrency } from '../../core/formatters.js';
 import { formatCompetenceLabel, getLocale, translateText } from '../../core/i18n.js';
-import { formatMinutesToClock } from '../../domain/workSession.js';
+import { formatCentesimalHours, formatMinutesToClock } from '../../domain/workSession.js';
 import {
   OVERTIME_OTHER_BAND,
   OVERTIME_PERCENT_BANDS,
@@ -61,8 +61,7 @@ function formatHours(minutes = 0) {
 
 // Horas em decimal (centesimal), como no holerite: 11:30 -> 11,50 h.
 export function formatDecimalHours(minutes = 0, locale = getLocale()) {
-  const hours = Math.max(0, Math.round(minutes)) / 60;
-  return `${new Intl.NumberFormat(locale || 'pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(hours)} h`;
+  return formatCentesimalHours(minutes, locale);
 }
 
 function formatHoursBoth(minutes = 0) {
