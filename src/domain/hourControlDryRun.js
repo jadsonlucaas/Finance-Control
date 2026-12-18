@@ -73,7 +73,10 @@ export function classifyHourControlRecord(record = {}) {
     if (type === 'Hora Extra') {
       const baseHour = Number(record.hour_value_base ?? record.valorBaseHora ?? 0) || 0;
       const percentage = parseOvertimePercent(record.overtime_percentage ?? record.percentualUsado ?? 0);
-      const expected = roundCurrency((baseHour * (1 + percentage)) * (session.netMinutes / 60));
+      const segments = Array.isArray(record.overtime_breakdown) ? record.overtime_breakdown : [];
+      const expected = segments.length
+        ? roundCurrency(segments.reduce((sum, segment) => sum + (Number(segment?.total) || 0), 0))
+        : roundCurrency((baseHour * (1 + percentage)) * (session.netMinutes / 60));
       const persisted = roundCurrency(getRecordTotal(record));
       if (Math.abs(expected - persisted) > 0.01) {
         addIssue(issues, 'VALUE_DIVERGENCE', `Valor persistido ${persisted} diverge do esperado ${expected}.`, 'financial_total');

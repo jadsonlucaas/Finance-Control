@@ -9,6 +9,46 @@ import {
 export const WORK_SESSION_CALCULATION_VERSION = 1;
 export const DEFAULT_MONTHLY_HOURS = 220;
 export const DEFAULT_MAX_SESSION_MINUTES = 24 * 60;
+// Sabado/feriado: as primeiras 8h saem a 110% e o excedente a 150%.
+export const SPECIAL_DAY_OVERTIME_SPLIT = Object.freeze({
+  mode: 'special-day-progressive',
+  firstMinutes: 8 * 60,
+  firstPercentage: 110,
+  extraPercentage: 150
+});
+
+export function isSaturdayOrHolidayDate(dateValue = '', holidayDates = []) {
+  const parts = String(dateValue || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part) || part <= 0)) return false;
+  const localDate = new Date(parts[0], parts[1] - 1, parts[2]);
+  if (localDate.getDay() === 6) return true;
+  return new Set(Array.isArray(holidayDates) ? holidayDates : []).has(String(dateValue));
+}
+
+export function splitSpecialDayOvertime({ netMinutes = 0, baseHourlyRateCents = 0 } = {}) {
+  const total = Math.max(0, Math.round(Number(netMinutes) || 0));
+  const first = Math.min(total, SPECIAL_DAY_OVERTIME_SPLIT.firstMinutes);
+  const extra = total - first;
+  return [
+    { minutes: first, percentage: SPECIAL_DAY_OVERTIME_SPLIT.firstPercentage, label: 'Ate 8h a 110%' },
+    { minutes: extra, percentage: SPECIAL_DAY_OVERTIME_SPLIT.extraPercentage, label: 'Excedente a 150%' }
+  ]
+    .filter((segment) => segment.minutes > 0)
+    .map((segment) => {
+      const valueCents = Math.round((baseHourlyRateCents * (1 + segment.percentage / 100) * segment.minutes) / 60);
+      const quantity = Math.round((segment.minutes / 60) * 100) / 100;
+      return {
+        label: segment.label,
+        percentage: segment.percentage,
+        minutes: segment.minutes,
+        quantity,
+        hoursFormatted: formatMinutesToClock(segment.minutes),
+        hourValue: Math.round(baseHourlyRateCents * (1 + segment.percentage / 100)) / 100,
+        total: valueCents / 100,
+        valueCents
+      };
+    });
+}
 export const HOUR_CONTROL_TYPE = Object.freeze({
   OVERTIME: 'Hora Extra',
   BANK: 'Banco de Horas',
@@ -63,6 +103,12 @@ export function formatMinutesToClock(minutes = 0) {
 
 export function formatHoursDecimal(hoursDecimal) {
   return formatMinutesToClock(Math.round((Number(hoursDecimal) || 0) * 60));
+}
+
+// Horas em decimal (centesimal), como no holerite: 90 min -> "1,50 h".
+export function formatCentesimalHours(minutes = 0, locale = 'pt-BR') {
+  const total = Math.max(0, Math.round(Number(minutes) || 0));
+  return `${new Intl.NumberFormat(locale || 'pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(total / 60)} h`;
 }
 
 export function parseOvertimePercent(value) {
@@ -244,9 +290,17 @@ export function CalculateWorkSession(input = {}) {
   let overtimeMinutes = 0;
   let bankMinutes = 0;
   let calculatedValueCents = 0;
+  let overtimeBreakdown = [];
+  let overtimeSplitMode = '';
 
-  if (isOvertime) {
+  if (isOvertime && input.specialDay === true) {
     overtimeMinutes = netMinutes;
+    overtimeBreakdown = splitSpecialDayOvertime({ netMinutes, baseHourlyRateCents });
+    overtimeSplitMode = SPECIAL_DAY_OVERTIME_SPLIT.mode;
+    calculatedValueCents = overtimeBreakdown.reduce((sum, segment) => sum + segment.valueCents, 0);
+  } else if (isOvertime) {
+    overtimeMinutes = netMinutes;
+    overtimeSplitMode = 'single-rate';
     calculatedValueCents = Math.round((baseHourlyRateCents * (1 + percentage) * netMinutes) / 60);
   } else if (isBank) {
     const nature = normalizeBankNature(input.bankNature ?? input.bank_nature ?? 'debito');
@@ -267,7 +321,9 @@ export function CalculateWorkSession(input = {}) {
     crossesMidnight: elapsed.crossesMidnight,
     calculatedValueCents,
     baseHourlyRateCents,
-    overtimePercentage: percentage,
+    overtimePercentage: overtimeSplitMode === SPECIAL_DAY_OVERTIME_SPLIT.mode ? SPECIAL_DAY_OVERTIME_SPLIT.firstPercentage / 100 : percentage,
+    overtimeBreakdown,
+    overtimeSplitMode,
     endedDate: deriveEndedDate(input.occurredDate, elapsed.crossesMidnight),
     warnings,
     errors: [],
@@ -465,6 +521,9 @@ export function createWorkSessionEngine() {
     parseTimeToMinutes,
     formatMinutesToClock,
     formatHoursDecimal,
+    formatCentesimalHours,
+    isSaturdayOrHolidayDate,
+    splitSpecialDayOvertime,
     normalizeInterval,
     calculateElapsedMinutes,
     validateWorkInterval,

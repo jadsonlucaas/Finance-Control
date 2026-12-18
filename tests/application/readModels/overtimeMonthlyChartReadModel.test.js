@@ -127,4 +127,24 @@ describe('overtimeMonthlyChartReadModel', () => {
     expect(model.totals.bands['150']).toEqual({ minutes: 180, amount: 300, hours: 3 });
     expect(model.totals.bands['60'].amount).toBe(100);
   });
+
+  it('distribui o sabado dividido (110% ate 8h, 150% no excedente) nas duas faixas', () => {
+    const model = buildOvertimeMonthlyChart({
+      records: [overtime({
+        net_minutes: 600,
+        financial_total: 218,
+        overtime_percentage: 110,
+        overtime_split_mode: 'special-day-progressive',
+        overtime_breakdown: [
+          { percentage: 110, minutes: 480, quantity: 8, total: 168 },
+          { percentage: 150, minutes: 120, quantity: 2, total: 50 }
+        ]
+      })],
+      endCompetence: '2026-11',
+      calculateDsr: () => 0
+    });
+    expect(model.rows[0].bands['110']).toEqual({ minutes: 480, amount: 168, hours: 8 });
+    expect(model.rows[0].bands['150']).toEqual({ minutes: 120, amount: 50, hours: 2 });
+    expect(model.rows[0].overtimeAmount).toBe(218);
+  });
 });
