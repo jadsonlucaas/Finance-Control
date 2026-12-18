@@ -1,5 +1,5 @@
 import { formatCompactCurrency, formatCurrency } from '../../core/formatters.js';
-import { formatCompetenceLabel, translateText } from '../../core/i18n.js';
+import { formatCompetenceLabel, getLocale, translateText } from '../../core/i18n.js';
 import { formatMinutesToClock } from '../../domain/workSession.js';
 import {
   OVERTIME_OTHER_BAND,
@@ -59,6 +59,16 @@ function formatHours(minutes = 0) {
   return formatMinutesToClock(Math.max(0, Math.round(minutes)));
 }
 
+// Horas em decimal (centesimal), como no holerite: 11:30 -> 11,50 h.
+export function formatDecimalHours(minutes = 0, locale = getLocale()) {
+  const hours = Math.max(0, Math.round(minutes)) / 60;
+  return `${new Intl.NumberFormat(locale || 'pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(hours)} h`;
+}
+
+function formatHoursBoth(minutes = 0) {
+  return `${formatHours(minutes)} (${formatDecimalHours(minutes)})`;
+}
+
 function getRecords(target) {
   return Array.isArray(target.allRecords) ? target.allRecords : [];
 }
@@ -108,7 +118,7 @@ function renderTotals(target, model) {
     return;
   }
   const items = [
-    ['Horas extras', formatHours(model.totals.minutes), 'text-accent'],
+    ['Horas extras', formatHoursBoth(model.totals.minutes), 'text-accent'],
     ['H.E. recebida', formatCurrency(model.totals.overtimeAmount), 'text-success'],
     ['DSR', formatCurrency(model.totals.dsrAmount), 'text-success'],
     ['Recebido por hora', formatCurrency(model.totals.averagePerHour), 'text-textPrimary']
@@ -118,7 +128,7 @@ function renderTotals(target, model) {
   ).join('');
   const bands = visibleBands(model).map((band) => {
     const data = model.totals.bands?.[band] || { minutes: 0, amount: 0 };
-    return `<div class="overtime-chart-band" data-band="${escapeHtml(band)}"><span class="overtime-chart-band-dot" style="--band-alpha:${BAND_ALPHA[band]}"></span><span class="text-xs text-textSecondary">${escapeHtml(bandLabel(band))}</span><span class="text-xs text-textPrimary">${escapeHtml(formatHours(data.minutes))} · ${escapeHtml(formatCurrency(data.amount))}</span></div>`;
+    return `<div class="overtime-chart-band" data-band="${escapeHtml(band)}"><span class="overtime-chart-band-dot" style="--band-alpha:${BAND_ALPHA[band]}"></span><span class="text-xs text-textSecondary">${escapeHtml(bandLabel(band))}</span><span class="text-xs text-textPrimary">${escapeHtml(formatHoursBoth(data.minutes))} · ${escapeHtml(formatCurrency(data.amount))}</span></div>`;
   }).join('');
   wrap.innerHTML = `${cards}<div class="overtime-chart-bands col-span-2 sm:col-span-4">${bands}</div>`;
 }
@@ -202,9 +212,9 @@ function buildChartConfig(target, model) {
             },
             label: (context) => {
               const row = model.rows[context.dataIndex];
-              if (context.dataset.yAxisID === 'yHours') return ` ${context.dataset.label}: ${formatHours(row?.minutes || 0)}`;
+              if (context.dataset.yAxisID === 'yHours') return ` ${context.dataset.label}: ${formatHoursBoth(row?.minutes || 0)}`;
               const band = context.dataset.bandKey ? row?.bands?.[context.dataset.bandKey] : null;
-              if (band) return ` ${context.dataset.label}: ${formatHours(band.minutes)} · ${formatCurrency(band.amount)}`;
+              if (band) return ` ${context.dataset.label}: ${formatHoursBoth(band.minutes)} · ${formatCurrency(band.amount)}`;
               return ` ${context.dataset.label}: ${formatCurrency(context.parsed.y)}`;
             },
             footer: (items) => {
