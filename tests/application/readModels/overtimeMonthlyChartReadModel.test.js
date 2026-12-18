@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildOvertimeMonthlyChart,
+  getOvertimeBand,
   getWorkedCompetence,
   listOvertimePeople
 } from '../../../src/application/readModels/overtimeMonthlyChartReadModel.js';
@@ -97,5 +98,33 @@ describe('overtimeMonthlyChartReadModel', () => {
     expect(old.hasData).toBe(false);
     expect(old.rows).toEqual([]);
     expect(buildOvertimeMonthlyChart({ records: [] }).hasData).toBe(false);
+  });
+
+  it('separa horas e valores nas faixas 60%, 110% e 150%', () => {
+    expect(getOvertimeBand({ overtime_percentage: 60 })).toBe('60');
+    expect(getOvertimeBand({ overtime_percentage: 0.6 })).toBe('60');
+    expect(getOvertimeBand({ overtime_percentage: '110' })).toBe('110');
+    expect(getOvertimeBand({ percentualUsado: 150 })).toBe('150');
+    expect(getOvertimeBand({ overtime_percentage: 75 })).toBe('outros');
+    expect(getOvertimeBand({})).toBe('outros');
+
+    const model = buildOvertimeMonthlyChart({
+      records: [
+        overtime({ overtime_percentage: 60, net_minutes: 90, financial_total: 80 }),
+        overtime({ overtime_percentage: 60, net_minutes: 30, financial_total: 20 }),
+        overtime({ overtime_percentage: 110, net_minutes: 60, financial_total: 70 }),
+        overtime({ overtime_percentage: 150, net_minutes: 120, financial_total: 200 }),
+        overtime({ competence: '2026-12', overtime_percentage: 150, net_minutes: 60, financial_total: 100 })
+      ],
+      endCompetence: '2026-12',
+      calculateDsr: () => 0
+    });
+    const nov = model.rows[0];
+    expect(nov.bands['60']).toEqual({ minutes: 120, amount: 100, hours: 2 });
+    expect(nov.bands['110']).toEqual({ minutes: 60, amount: 70, hours: 1 });
+    expect(nov.bands['150']).toEqual({ minutes: 120, amount: 200, hours: 2 });
+    expect(nov.bands.outros.minutes).toBe(0);
+    expect(model.totals.bands['150']).toEqual({ minutes: 180, amount: 300, hours: 3 });
+    expect(model.totals.bands['60'].amount).toBe(100);
   });
 });
