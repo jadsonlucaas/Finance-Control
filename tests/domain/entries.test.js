@@ -142,7 +142,7 @@ describe('monthly entry consolidation', () => {
       ],
       person: 'Ana',
       competencia: '2026-04',
-      salaryInfo: { salario: 2200 },
+      salaryInfo: { salario: 2100 },
       calculateInss: () => 0,
       calculateIrrf: () => 0
     });

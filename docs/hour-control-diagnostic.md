@@ -33,7 +33,7 @@ Este diagnostico foi produzido antes de qualquer alteracao de codigo da correcao
 - A duracao atual e `fim - inicio`; se `fim <= inicio`, retorna zero ou erro de formulario.
 - Intervalo nao e tratado como parte canonica da jornada.
 - Jornada atravessando meia-noite e rejeitada ou zerada.
-- O divisor salarial atual e 220 horas mensais.
+- O divisor salarial atual e 210 horas mensais (era 220 ate 28/12/2026).
 - DSR usa domingos e feriados fixos do calendario brasileiro; feriado em domingo nao duplica porque a contagem usa condicao unica por data.
 - A previa de DSR em edicao tenta evitar duplicidade subtraindo o valor do registro editado antes de somar o lancamento atual.
 

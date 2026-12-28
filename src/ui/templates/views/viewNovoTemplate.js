@@ -242,7 +242,7 @@ export function viewNovoTemplate() {
                                 </div>
                                 <div>
                                     <label class="text-xs text-textSecondary mb-1 block">Horas mensais padrão</label>
-                                    <input id="form-he-monthly-hours" type="number" step="0.01" min="0" value="220" class="w-full text-sm">
+                                    <input id="form-he-monthly-hours" type="number" step="0.01" min="0" value="210" class="w-full text-sm">
                                 </div>
                             </div>
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">

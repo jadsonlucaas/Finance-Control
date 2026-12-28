@@ -33,7 +33,7 @@ Executado em: 21/08/2026
 - Banco usa `hourControlType = Banco de Horas` e `bankNature`.
 - Percentuais sao normalizados: `50` e `0.5` representam 50%.
 - Valores financeiros sao calculados em centavos.
-- O divisor salarial legado permanece 220 horas mensais.
+- O divisor salarial e 210 horas mensais (era 220 ate 28/12/2026; lancamentos ja salvos guardam o valor calculado na epoca).
 - Banco individual mantem natureza clara; saldo agregado pode usar sinal.
 
 ## DSR

@@ -97,7 +97,7 @@ function syncHourControlPersonOptions() {
                 observation: note,
                 salary_base_snapshot: salaryInfo.salario,
                 salary_base_reference: salaryInfo.salario,
-                monthly_hours_reference: 220,
+                monthly_hours_reference: 210,
                 calculation_version: 1,
                 created_at: new Date().toISOString()
             };

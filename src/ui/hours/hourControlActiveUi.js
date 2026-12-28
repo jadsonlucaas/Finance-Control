@@ -1,3 +1,4 @@
+import { DEFAULT_MONTHLY_HOURS } from '../../domain/workSession.js';
 import { todayIsoDate } from '../../core/dates.js';
 import { formatCurrency as formatDisplayCurrency } from '../../core/formatters.js';
 import { roundCurrency } from '../../core/money.js';
@@ -155,7 +156,7 @@ function previewWorkSession(target, input = {}) {
     ...input,
     allowCrossMidnight: true,
     salaryBase: resolveSalary(target, input),
-    monthlyHours: 220
+    monthlyHours: DEFAULT_MONTHLY_HOURS
   }) || { isValid: false, errors: [{ code: 'ENGINE_UNAVAILABLE' }] };
 }
 
@@ -408,7 +409,7 @@ export function installHourControlActiveUi(target = globalThis) {
       ...input,
       salaryBase: resolveSalary(target, input),
       allowCrossMidnight: true,
-      monthlyHours: 220
+      monthlyHours: DEFAULT_MONTHLY_HOURS
     };
     try {
       const result = editingRecordId

@@ -3,7 +3,7 @@ import { roundCurrency } from '../../core/money.js';
 import { buildHourPeriodSummary } from '../../domain/hourPeriodSummary.js';
 import { CalculateWorkSession, ResolveEffectiveSalary, formatMinutesToClock } from '../../domain/hours.js';
 import { getFixedBrazilHolidayDates } from '../../domain/dsr.js';
-import { isSaturdayOrHolidayDate } from '../../domain/workSession.js';
+import { DEFAULT_MONTHLY_HOURS, isSaturdayOrHolidayDate } from '../../domain/workSession.js';
 import {
   buildEntradaPayload,
   buildInstallmentSaidaPayloads,
@@ -443,7 +443,7 @@ function buildHourRecord(input = {}, context = {}, records = []) {
       description: input.description || input.observation || input.observacao || input.notes || '',
       salary_base_snapshot: commandInput.salaryBase,
       salary_base_reference: commandInput.salaryBase,
-      monthly_hours_reference: input.monthlyHours || input.monthly_hours_reference || 220,
+      monthly_hours_reference: input.monthlyHours || input.monthly_hours_reference || DEFAULT_MONTHLY_HOURS,
       bank_nature: input.bankNature || input.bank_nature || 'Debito',
       bank_minutes: session.bankMinutes,
       overtime_percentage: splitPercentage ?? input.overtimePercentage ?? input.percentual ?? input.percentage ?? 0,

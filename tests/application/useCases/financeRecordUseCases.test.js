@@ -328,7 +328,7 @@ describe('hour entry use cases and server-side simulation', () => {
 
   it('splits Saturday/holiday overtime: first 8h at 110% and the rest at 150%', async () => {
     const dependencies = deps([
-      { id: 'p1', type: 'pessoa', person: 'Jadson', salary_base: 2200, owner_uid: 'user-1' }
+      { id: 'p1', type: 'pessoa', person: 'Jadson', salary_base: 2100, owner_uid: 'user-1' }
     ]);
     // 2026-07-25 e sabado; 10h liquidas com valor-hora de R$ 10,00.
     const saturday = await CreateHourEntry({

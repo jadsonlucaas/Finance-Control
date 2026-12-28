@@ -1,3 +1,4 @@
+import { DEFAULT_MONTHLY_HOURS } from './workSession.js';
 import { centsToMoney, moneyToCents, roundCurrency } from '../core/money.js';
 import {
   CalculateINSS,
@@ -95,7 +96,7 @@ function getHourExtraRecordFinancialValue(record = {}, salaryBase = 0) {
   const percentage = Number(record.overtime_percentage ?? record.percentualUsado ?? 0) || 0;
   if (hours <= 0 || base <= 0 || percentage <= 0) return 0;
 
-  const normalHourValue = roundCurrency(base / 220);
+  const normalHourValue = roundCurrency(base / DEFAULT_MONTHLY_HOURS);
   const rate = percentage > 1 ? percentage / 100 : percentage;
   return roundCurrency(hours * roundCurrency(normalHourValue + roundCurrency(normalHourValue * rate)));
 }
