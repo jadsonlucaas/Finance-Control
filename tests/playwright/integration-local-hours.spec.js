@@ -436,10 +436,10 @@ test('Saturday overtime splits the first 8h at 110% and the rest at 150%', async
   await expect(page.locator('#toast')).toContainText(/horas salvo/i);
 
   const [record] = await waitHourRecordsAs(userA, 1);
-  // Salario 5.000 / 220 = R$ 22,73/h: 8h a 110% (381,86) + 2h a 150% (113,65).
+  // Salario 5.000 / 210 = R$ 23,81/h: 8h a 110% (400,01) + 2h a 150% (119,05).
   expect(record).toMatchObject({
     net_minutes: 600,
-    financial_total: 495.51,
+    financial_total: 519.06,
     overtime_split_mode: 'special-day-progressive',
     overtime_percentage: 110
   });

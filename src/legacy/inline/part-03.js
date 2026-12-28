@@ -58,7 +58,7 @@
                 quantidadeHorasFormatada: '',
                 valorBaseHora: 0,
                 salary_base_reference: 0,
-                monthly_hours_reference: 220,
+                monthly_hours_reference: 210,
                 tipoFinanceiroUsado: false,
                 horaInicial: '',
                 horaFinal: ''
@@ -541,7 +541,7 @@
                     document.getElementById('form-he-hours').value = record.quantidadeHoras || '';
                     document.getElementById('form-he-hours-formatted').value = record.quantidadeHorasFormatada || '';
                     document.getElementById('form-he-base-salary').value = record.salary_base_reference || getPersonBaseSalary(record.person || '');
-                    document.getElementById('form-he-monthly-hours').value = record.monthly_hours_reference || 220;
+                    document.getElementById('form-he-monthly-hours').value = record.monthly_hours_reference || 210;
                     document.getElementById('form-he-base-hour').value = record.valorBaseHora || '';
                     document.getElementById('form-he-percentage').value = record.percentualUsado || '';
                     document.getElementById('form-he-hour-value').value = record.valorHoraCalculado ? Number(record.valorHoraCalculado).toFixed(2) : '';
@@ -1949,7 +1949,7 @@
 
         function getHourExtraMonthlyHours() {
             const field = document.getElementById('form-he-monthly-hours');
-            return Number(field?.value) || 220;
+            return Number(field?.value) || 210;
         }
 
         function syncPersonSalaryDefaults() {
@@ -1969,7 +1969,7 @@
             }
 
             if (hourExtraMonthlyHoursField && !hourExtraMonthlyHoursField.value) {
-                hourExtraMonthlyHoursField.value = '220';
+                hourExtraMonthlyHoursField.value = '210';
             }
 
             if (earningType === 'Hora Extra') {

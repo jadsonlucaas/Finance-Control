@@ -59,7 +59,7 @@ describe('hour calculations', () => {
   });
 
   it('calculates overtime financial values with legacy-compatible wrappers', () => {
-    expect(calcularHoraExtra({ salaryBase: 2200, quantityHours: 2, percentage: 50 })).toMatchObject({
+    expect(calcularHoraExtra({ salaryBase: 2100, quantityHours: 2, percentage: 50 })).toMatchObject({
       valorHoraNormal: 10,
       percentualAplicado: 0.5,
       adicional: 5,
@@ -68,7 +68,7 @@ describe('hour calculations', () => {
       calculatedValueCents: 3000,
       netMinutes: 120
     });
-    expect(calcularHoraExtra({ salaryBase: 4400, horas: 2.5, percentual: 50 })).toMatchObject({
+    expect(calcularHoraExtra({ salaryBase: 4200, horas: 2.5, percentual: 50 })).toMatchObject({
       valorHoraNormal: 20,
       totalHoraExtra: 75
     });
@@ -97,7 +97,7 @@ describe('hour calculations', () => {
       breakMinutes: 60,
       hourControlType: 'Hora Extra',
       overtimePercentage: 50,
-      salaryBase: 4400
+      salaryBase: 4200
     });
     expect(session).toMatchObject({
       isValid: true,
@@ -214,7 +214,7 @@ describe('hour calculations', () => {
     expect(ResolveEffectiveSalary({ person: 'Ana', competence: '2025-12', salaryHistory })).toMatchObject({
       isValid: false
     });
-    expect(calculateBaseHourlyRateCents({ salaryBase: 4400 })).toBe(2000);
+    expect(calculateBaseHourlyRateCents({ salaryBase: 4200 })).toBe(2000);
   });
 
   it('calculates DSR without duplicating a holiday that falls on Sunday', () => {

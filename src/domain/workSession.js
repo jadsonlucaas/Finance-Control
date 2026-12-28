@@ -7,7 +7,7 @@ import {
 } from './dsr.js';
 
 export const WORK_SESSION_CALCULATION_VERSION = 1;
-export const DEFAULT_MONTHLY_HOURS = 220;
+export const DEFAULT_MONTHLY_HOURS = 210;
 export const DEFAULT_MAX_SESSION_MINUTES = 24 * 60;
 // Sabado/feriado: as primeiras 8h saem a 110% e o excedente a 150%.
 export const SPECIAL_DAY_OVERTIME_SPLIT = Object.freeze({

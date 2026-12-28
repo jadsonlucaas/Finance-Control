@@ -402,7 +402,7 @@ describe('high-risk local regression coverage', () => {
   });
 
   it('calculates overtime and time bank movements with deterministic values', () => {
-    expect(calcularHoraExtra({ salaryBase: 4400, quantityHours: 2.5, percentage: 50 })).toEqual({
+    expect(calcularHoraExtra({ salaryBase: 4200, quantityHours: 2.5, percentage: 50 })).toEqual({
       valorHoraNormal: 20,
       percentualAplicado: 0.5,
       adicional: 10,

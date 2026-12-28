@@ -207,7 +207,7 @@
             const workSummary = summary || calculateHourWorkSummary({ date });
             const quantityHours = Number(workSummary.quantity || 0);
             const netMinutes = Number(workSummary.netMinutes || Math.round(quantityHours * 60) || 0);
-            const normalHourValue = salaryBase > 0 ? roundCurrency(salaryBase / 220) : 0;
+            const normalHourValue = salaryBase > 0 ? roundCurrency(salaryBase / 210) : 0;
             const isSpecialDay = isSaturdayOrHoliday(date);
             const usesProgressiveSplit = isSpecialDay && netMinutes > 0;
             const segments = [];
@@ -507,7 +507,7 @@
                 description: note,
                 salary_base_snapshot: salaryBase,
                 salary_base_reference: salaryBase,
-                monthly_hours_reference: 220,
+                monthly_hours_reference: 210,
                 calculation_version: 1,
                 created_at: editingRecord?.created_at || new Date().toISOString(),
                 updated_at: new Date().toISOString(),

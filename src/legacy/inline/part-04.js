@@ -55,7 +55,7 @@ let activeSalaryHistoryPersonId = '';
 
         function calcularHoraExtra({ person = '', competencia = '', horas = 0, percentual = 0, salaryBase = null } = {}) {
             const salarioBase = salaryBase === null ? getSalarioVigente(person, competencia).salario : Number(salaryBase || 0);
-            const valorHoraNormal = roundCurrency(salarioBase / 220);
+            const valorHoraNormal = roundCurrency(salarioBase / 210);
             const percentualAplicado = parseOvertimePercent(percentual);
             const adicional = roundCurrency(valorHoraNormal * percentualAplicado);
             const valorHoraExtra = roundCurrency(valorHoraNormal + adicional);

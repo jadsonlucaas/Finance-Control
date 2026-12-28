@@ -1,3 +1,4 @@
+import { DEFAULT_MONTHLY_HOURS } from '../../domain/workSession.js';
 import { todayIsoDate } from '../../core/dates.js';
 function byId(doc, id) {
   return doc?.getElementById?.(id) || null;
@@ -42,7 +43,7 @@ export function readEntradaFormValues(doc = document, options = {}) {
       (hourExtraInput.quantidadeHoras ? formatHoursDecimal(hourExtraInput.quantidadeHoras) : '');
     hourExtraInput.valorBaseHora = Number(valueOf(doc, 'form-he-base-hour'));
     const salaryBaseReference = Number(valueOf(doc, 'form-he-base-salary')) || 0;
-    const monthlyHoursReference = Number(valueOf(doc, 'form-he-monthly-hours')) || 220;
+    const monthlyHoursReference = Number(valueOf(doc, 'form-he-monthly-hours')) || DEFAULT_MONTHLY_HOURS;
     const percentualUsado = Number(hourExtraInput.selectedType?.percentage) || 0;
     const valorHoraCalculado = roundCurrency(hourExtraInput.valorBaseHora * percentualUsado);
     const valorTotalCalculado = roundCurrency(hourExtraInput.quantidadeHoras * valorHoraCalculado);

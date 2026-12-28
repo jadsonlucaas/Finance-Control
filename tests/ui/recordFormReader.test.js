@@ -22,7 +22,7 @@ describe('record form reader', () => {
       'form-he-hours': '2',
       'form-he-hours-formatted': '',
       'form-he-base-hour': '20',
-      'form-he-base-salary': '4400',
+      'form-he-base-salary': '4200',
       'form-he-monthly-hours': '',
       'form-earning-comp': '2026-04',
       'form-earning-desc': ''
@@ -50,8 +50,8 @@ describe('record form reader', () => {
       quantidadeHorasFormatada: '2:00',
       valorHoraCalculado: 30,
       valorTotalCalculado: 60,
-      salary_base_reference: 4400,
-      monthly_hours_reference: 220,
+      salary_base_reference: 4200,
+      monthly_hours_reference: 210,
       tipoFinanceiroUsado: true
     });
   });

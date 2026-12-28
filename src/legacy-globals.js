@@ -102,7 +102,7 @@
     const { salaryBase = 0, quantityHours = 0, percentage = 0 } = input;
     const engine = getWorkSessionEngine();
     if (engine?.calcularHoraExtra) return engine.calcularHoraExtra(input);
-    const valorHoraNormal = salaryBase > 0 ? roundCurrency(salaryBase / 220) : 0;
+    const valorHoraNormal = salaryBase > 0 ? roundCurrency(salaryBase / 210) : 0;
     const percentualAplicado = parseOvertimePercent(percentage);
     const adicional = roundCurrency(valorHoraNormal * percentualAplicado);
     const valorHoraExtra = roundCurrency(valorHoraNormal + adicional);
