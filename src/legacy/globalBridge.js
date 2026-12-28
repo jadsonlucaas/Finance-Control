@@ -9,6 +9,7 @@ import {
   parseOvertimePercent,
   parseTimeToMinutes
 } from '../domain/hours.js';
+import { calcularDSRHoraExtraCompat } from './dsrHoraExtraCompat.js';
 import { buildHourPeriodSummary } from '../domain/hourPeriodSummary.js';
 import { calcularINSS, calcularIRRF, calcularLiquido } from '../domain/taxes.js';
 import { normalizeCycleValue, normalizeImportText, normalizeStatusValue } from '../domain/imports.js';
@@ -72,7 +73,7 @@ export const GLOBAL_BRIDGE_API = {
   getMonthlyDiscountRecords,
   getMonthlyEntryRecords,
   getMonthlyHourExtraRecords,
-  calcularDSRHoraExtra,
+  calcularDSRHoraExtra: calcularDSRHoraExtraCompat,
   getDSRCalendarFactors,
   getFixedBrazilHolidayDates,
   getPercentageBaseValue,
