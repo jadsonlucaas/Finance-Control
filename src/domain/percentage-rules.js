@@ -4,7 +4,7 @@ import { normalizeCompetenceKey } from '../core/dates.js';
 export const PERCENTAGE_RULE_CALCULATION_VERSION = 1;
 export const PERCENTAGE_RULE_SOURCE_CHANNEL = 'system';
 export const PERCENTAGE_RULE_MATERIALIZATION_SOURCE = 'percentage_rule_materialization';
-export const PERCENTAGE_RULE_BASES = Object.freeze(['liquido', 'bruta', 'base_total', 'salario', 'extra']);
+export const PERCENTAGE_RULE_BASES = Object.freeze(['liquido', 'bruta', 'base_total', 'base_total_outras', 'salario', 'extra']);
 export const PERCENTAGE_RULE_CYCLES = Object.freeze(['INICIO_MES', 'QUINZENA']);
 
 export function getWorkIncomeBaseValue(consolidated = {}) {
@@ -13,6 +13,13 @@ export function getWorkIncomeBaseValue(consolidated = {}) {
       Number(consolidated.hourExtra || 0) +
       Number(consolidated.dsrHoraExtra || 0) +
       Number(consolidated.dsrProventos || 0)));
+}
+
+// Base trabalho + outras receitas (entradas avulsas, bonus, ajustes): a "Base Total" do detalhe da entrada.
+export function getTotalIncomeBaseValue(consolidated = {}) {
+  const stored = Number(consolidated.baseTotal || 0);
+  if (stored) return roundCurrency(stored);
+  return roundCurrency(getWorkIncomeBaseValue(consolidated) + Number(consolidated.outrosProventos || 0));
 }
 
 export function getWorkLiquidBaseValue(consolidated = {}) {
@@ -25,6 +32,7 @@ export function getWorkLiquidBaseValue(consolidated = {}) {
 
 export function getPercentageBaseValue(consolidated = {}, base = 'liquido') {
   if (base === 'base_total') return getWorkIncomeBaseValue(consolidated);
+  if (base === 'base_total_outras') return getTotalIncomeBaseValue(consolidated);
   if (base === 'bruta') return getWorkIncomeBaseValue(consolidated);
   if (base === 'salario') return Number(consolidated.salaryBase || consolidated.salarioBase || 0);
   if (base === 'extra') {
@@ -36,6 +44,7 @@ export function getPercentageBaseValue(consolidated = {}, base = 'liquido') {
 export function getPercentageCycleBaseValue(consolidated = {}, base = 'liquido', cycle = 'INICIO_MES') {
   const normalizedCycle = cycle === 'QUINZENA' ? 'QUINZENA' : 'INICIO_MES';
   if (base === 'base_total') return getWorkIncomeBaseValue(consolidated);
+  if (base === 'base_total_outras') return getTotalIncomeBaseValue(consolidated);
   if (base === 'bruta') return getWorkIncomeBaseValue(consolidated);
   if (base === 'salario') return Number(consolidated.salaryBase || consolidated.salarioBase || 0);
   if (base === 'extra') {
@@ -61,6 +70,7 @@ export function isReserveOrInvestmentPercentageRule(rule = {}) {
 export function getPercentageRuleBaseValue(consolidated = {}, rule = {}) {
   const ruleCycle = rule.cycle === 'QUINZENA' ? 'QUINZENA' : 'INICIO_MES';
   if (rule.base === 'base_total') return getWorkIncomeBaseValue(consolidated);
+  if (rule.base === 'base_total_outras') return getTotalIncomeBaseValue(consolidated);
   if (rule.base === 'bruta') return getWorkIncomeBaseValue(consolidated);
   if (rule.base === 'salario') return Number(consolidated.salaryBase || consolidated.salarioBase || 0);
   if (rule.base === 'extra') return getPercentageCycleBaseValue(consolidated, 'extra', ruleCycle);

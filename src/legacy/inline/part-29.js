@@ -462,6 +462,12 @@
                         Number(consolidated.dsrProventos || 0)));
             }
 
+            function getTotalIncomeBaseValue(consolidated = {}) {
+                const stored = Number(consolidated.baseTotal || 0);
+                if (stored) return roundCurrency(stored);
+                return roundCurrency(getWorkIncomeBaseValue(consolidated) + Number(consolidated.outrosProventos || 0));
+            }
+
             function getWorkLiquidBaseValue(consolidated = {}) {
                 return roundCurrency(
                     getWorkIncomeBaseValue(consolidated) -
@@ -473,6 +479,7 @@
 
             function getPercentageBaseValue(consolidated, base) {
                 if (base === 'base_total') return getWorkIncomeBaseValue(consolidated);
+                if (base === 'base_total_outras') return getTotalIncomeBaseValue(consolidated);
                 if (base === 'bruta') return getWorkIncomeBaseValue(consolidated);
                 if (base === 'salario') return Number(consolidated.salaryBase || consolidated.salarioBase || 0);
                 if (base === 'extra') return roundCurrency((Number(consolidated.hourExtra || 0)) + (Number(consolidated.dsrHoraExtra || 0)) + (Number(consolidated.dsrProventos || 0)));
@@ -482,6 +489,7 @@
             function getPercentageCycleBaseValue(consolidated = {}, base = 'liquido', cycle = 'INICIO_MES') {
                 const normalizedCycle = cycle === 'QUINZENA' ? 'QUINZENA' : 'INICIO_MES';
                 if (base === 'base_total') return getWorkIncomeBaseValue(consolidated);
+                if (base === 'base_total_outras') return getTotalIncomeBaseValue(consolidated);
                 if (base === 'bruta') return getWorkIncomeBaseValue(consolidated);
                 if (base === 'salario') return Number(consolidated.salaryBase || consolidated.salarioBase || 0);
                 if (base === 'extra') {
@@ -507,6 +515,7 @@
             function getPercentageRuleBaseValue(consolidated = {}, rule = {}) {
                 const ruleCycle = rule.cycle === 'QUINZENA' ? 'QUINZENA' : 'INICIO_MES';
                 if (rule.base === 'base_total') return getWorkIncomeBaseValue(consolidated);
+                if (rule.base === 'base_total_outras') return getTotalIncomeBaseValue(consolidated);
                 if (rule.base === 'bruta') return getWorkIncomeBaseValue(consolidated);
                 if (rule.base === 'salario') return Number(consolidated.salaryBase || consolidated.salarioBase || 0);
                 if (rule.base === 'extra') return getPercentageCycleBaseValue(consolidated, 'extra', ruleCycle);
@@ -990,6 +999,7 @@
 
             function getPercentageBaseLabel(base) {
                 if (base === 'base_total') return 'Base trabalho';
+                if (base === 'base_total_outras') return 'Base total (com outras receitas)';
                 if (base === 'bruta') return 'Receita trabalho bruta';
                 if (base === 'salario') return 'Salario base';
                 if (base === 'extra') return 'H.E. + DSR';
@@ -1032,6 +1042,7 @@
                                 <option value="liquido">Receita trabalho liquida</option>
                                 <option value="bruta">Receita trabalho bruta</option>
                                 <option value="base_total">Base trabalho</option>
+                                <option value="base_total_outras">Base total (com outras receitas)</option>
                                 <option value="salario">Salario base</option>
                                 <option value="extra">H.E. + DSR</option>
                             </select>

@@ -85,6 +85,7 @@ export const REVIEW_MESSAGES = Object.freeze({
   'Receita trabalho liquida': 'Ingreso laboral neto',
   'Receita trabalho bruta': 'Ingreso laboral bruto',
   'Base trabalho': 'Base laboral',
+  'Base total (com outras receitas)': 'Base total (con otros ingresos)',
   'Categoria macro': 'Categoría principal',
   'Status padrao': 'Estado por defecto',
   'Status padrão': 'Estado por defecto',

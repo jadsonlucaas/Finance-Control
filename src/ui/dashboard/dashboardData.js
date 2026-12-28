@@ -99,6 +99,7 @@ function getDashboardPercentageBaseAmount(consolidated = {}, base = 'liquido', c
     return getPercentageCycleBaseValue(consolidated, base, cycle);
   }
   if (base === 'base_total') return Number(consolidated.baseTotal || 0);
+  if (base === 'base_total_outras') return Number(consolidated.baseTotal || 0);
   if (base === 'extra') {
     return cycle === 'QUINZENA'
       ? 0

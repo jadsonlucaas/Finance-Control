@@ -36,6 +36,17 @@ describe('percentage rule calculations', () => {
     expect(getPercentageBaseValue(consolidated, 'liquido')).toBe(4200);
   });
 
+  it('base total com outras receitas soma entradas avulsas e nao muda as bases existentes', () => {
+    expect(getPercentageBaseValue(consolidated, 'base_total_outras')).toBe(6000);
+    expect(getPercentageBaseValue({ ...consolidated, baseTotal: 0 }, 'base_total_outras')).toBe(5550);
+    expect(getPercentageCycleBaseValue(consolidated, 'base_total_outras', 'QUINZENA')).toBe(6000);
+    expect(getPercentageBaseValue(consolidated, 'base_total')).toBe(5350);
+    // Caso real jan/2027: trabalho 8.062,81 + ajuste 203,52 = 8.266,33 -> 5% = 413,32
+    const jan = { baseTrabalho: 8062.81, outrosProventos: 203.52, baseTotal: 8266.33 };
+    expect(getPercentageRuleAmount(jan, { name: 'Dizimo', base: 'base_total_outras', percentage: 5, cycle: 'INICIO_MES' })).toBe(413.32);
+    expect(getPercentageRuleAmount(jan, { name: 'Dizimo', base: 'base_total', percentage: 5, cycle: 'INICIO_MES' })).toBe(403.14);
+  });
+
   it('uses quinzena base for liquid cycle and suppresses extra in quinzena', () => {
     expect(getPercentageCycleBaseValue(consolidated, 'liquido', 'QUINZENA')).toBe(1800);
     expect(getPercentageCycleBaseValue(consolidated, 'extra', 'QUINZENA')).toBe(0);
