@@ -32,7 +32,8 @@ export const SOURCE_MODES = Object.freeze(['manual', 'import', 'recurring', 'ins
 export const RECURRENCE_FREQUENCIES = Object.freeze(['monthly', 'yearly', 'mensal', 'anual', '']);
 export const HOUR_CONTROL_TYPES = Object.freeze(['Hora Extra', 'Banco de Horas', 'Ajuste', 'Folga', '']);
 export const BANK_NATURES = Object.freeze(['credito', 'debito', 'neutro', 'Credito', 'Debito', 'Crédito', 'Débito', '']);
-export const PERCENTAGE_BASE_TYPES = Object.freeze(['salario', 'entrada', 'liquido', 'manual', 'base_total', 'base', '']);
+// Inclui todas as bases do formulario de regras percentuais (PERCENTAGE_RULE_BASES); o campo `base` e alias de base_type.
+export const PERCENTAGE_BASE_TYPES = Object.freeze(['salario', 'entrada', 'liquido', 'manual', 'base_total', 'base_total_outras', 'bruta', 'extra', 'base', '']);
 
 export const DISALLOWED_FINANCE_RECORD_FIELDS = Object.freeze([
   'phone',

@@ -343,7 +343,7 @@ service cloud.firestore {
         && (!('person' in d) || d.person is string)
         && (!('percentage' in d) || (d.percentage is number && d.percentage >= 0 && d.percentage <= 100))
         && (!('percentual' in d) || (d.percentual is number && d.percentual >= 0 && d.percentual <= 100))
-        && (!('base_type' in d) || d.base_type in ['salario', 'entrada', 'liquido', 'manual', 'base_total', 'base', ''])
+        && (!('base_type' in d) || d.base_type in ['salario', 'entrada', 'liquido', 'manual', 'base_total', 'base_total_outras', 'bruta', 'extra', 'base', ''])
         && (!('cycle' in d) || d.cycle in ['INICIO_MES', 'QUINZENA', 'FIM_MES', 'MENSAL', 'inicio', 'quinzena', 'fim', ''])
         && (!('status' in d) || d.status in ['active', 'inactive', 'ativo', 'inativo', ''])
         && (!('startCompetence' in d) || isValidCompetence(d.startCompetence))
