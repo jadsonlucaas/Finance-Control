@@ -143,6 +143,7 @@ function modalMarkup() {
             <span><i class="planner-dot" data-kind="expense"></i>Saídas</span>
             <span><i class="planner-dot" data-kind="income"></i>Entradas</span>
             <span><i class="planner-dot" data-kind="holiday"></i>Feriados</span>
+            <span><i class="planner-dot" data-kind="hour_extra"></i>Hora extra</span>
             <span><i class="planner-dot" data-kind="commitment"></i>Outros</span>
           </p>
         </section>

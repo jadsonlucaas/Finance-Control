@@ -176,4 +176,24 @@ describe('planner read model', () => {
       visibleEventCount: 5
     });
   });
+
+  it('shows overtime on the worked day even when the paid competence is the next month', () => {
+    const overtime = [{
+      id: 'he-dez',
+      type: 'controle_horas',
+      person: 'Jadson',
+      occurred_date: '2026-12-15',
+      competence: '2027-01',
+      hour_control_type: 'Hora Extra',
+      financial_total: 75.51
+    }];
+
+    const december = buildPlannerReadModel({ records: overtime, filters: { month: '2026-12' } });
+    expect(december.byDay['2026-12-15']).toEqual([
+      expect.objectContaining({ kind: 'hour_extra', competence: '2026-12', paidCompetence: '2027-01', amount: 75.51 })
+    ]);
+
+    const january = buildPlannerReadModel({ records: overtime, filters: { month: '2027-01' } });
+    expect(january.events).toEqual([]);
+  });
 });

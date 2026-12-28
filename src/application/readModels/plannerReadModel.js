@@ -144,7 +144,10 @@ function normalizeHourRecord(record = {}) {
     type: 'controle_horas',
     kind,
     date,
-    competence: text(record.competence || record.competencia) || competenceFromDate(date),
+    // O Planner e um calendario: a hora extra aparece no dia trabalhado. A competencia
+    // do registro e a de pagamento (normalmente o mes seguinte) e fica em paidCompetence.
+    competence: competenceFromDate(date) || text(record.competence || record.competencia),
+    paidCompetence: text(record.competence || record.competencia),
     title: kind === 'bank_hours' ? 'Banco de horas' : 'Hora extra',
     description: text(record.notes || record.observacao || ''),
     amount: total,
