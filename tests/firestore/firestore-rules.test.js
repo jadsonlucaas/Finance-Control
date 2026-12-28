@@ -1260,7 +1260,8 @@ describe('Firestore Rules - contratos por tipo financeiro', () => {
       ['pessoa', financeRecord('active-user', { type: 'pessoa', person: 'Ana', salary_base: 5000 })],
       ['controle', financeRecord('active-user', { type: 'controle_horas', competence: '2026-07', hour_control_type: 'Hora Extra', quantidadeHoras: 2 })],
       ['salario', financeRecord('active-user', { type: 'salario_historico', person: 'Ana', salary_base: 5000, vigencia_inicio: '2026-01', vigencia_fim: '2026-07' })],
-      ['percentual', financeRecord('active-user', { type: 'percentage_rule', percentage: 10, base_type: 'salario', cycle: 'INICIO_MES', status: 'active', startCompetence: '2026-01', endCompetence: '2026-07' })]
+      ['percentual', financeRecord('active-user', { type: 'percentage_rule', percentage: 10, base_type: 'salario', cycle: 'INICIO_MES', status: 'active', startCompetence: '2026-01', endCompetence: '2026-07' })],
+      ...['base_total_outras', 'bruta', 'extra'].map((base) => [`percentual-${base}`, financeRecord('active-user', { type: 'percentage_rule', percentage: 5, base, base_type: base, cycle: 'INICIO_MES', status: 'active', exit_status: 'Em aberto', startCompetence: '2026-01' })])
     ];
 
     for (const [id, payload] of cases) {

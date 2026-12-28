@@ -8,6 +8,7 @@ import {
   normalizeFinanceRecord,
   validateFinanceRecord
 } from '../../src/domain/records/index.js';
+import { PERCENTAGE_RULE_BASES } from '../../src/domain/percentage-rules.js';
 
 const owner = { owner_uid: 'uid-a', owner_email: 'a@example.test' };
 
@@ -232,5 +233,12 @@ describe('percentage rule status contract', () => {
   it('rejects the exit status in the rule status field and accepts it as exit_status', () => {
     expect(validateFinanceRecord(rule({ status: 'Em aberto' }), { requireOwner: true }).isValid).toBe(false);
     expect(validateFinanceRecord(rule({ status: 'active', exit_status: 'Em aberto' }), { requireOwner: true }).isValid).toBe(true);
+  });
+
+  it('accepts every base offered by the percentage rule form', () => {
+    for (const base of PERCENTAGE_RULE_BASES) {
+      const result = validateFinanceRecord(normalizeFinanceRecord(rule({ base, status: 'active' })), { requireOwner: true });
+      expect(result.errors).toEqual([]);
+    }
   });
 });
