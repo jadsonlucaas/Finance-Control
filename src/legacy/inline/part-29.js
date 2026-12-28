@@ -287,7 +287,9 @@
                     macro: normalizeEntrySourceName(rule.macro || 'RESERVA'),
                     category: normalizeEntrySourceName(rule.category || 'Reserva'),
                     cycle: rule.cycle === 'QUINZENA' ? 'QUINZENA' : 'INICIO_MES',
-                    status: rule.status === 'Pago' ? 'Pago' : 'Em aberto',
+                    // Status das saidas geradas. No Firestore fica em exit_status: o campo status da regra
+                    // so aceita active/inactive (contrato + regras do Firestore).
+                    status: (rule.exit_status || rule.status) === 'Pago' ? 'Pago' : 'Em aberto',
                     startCompetence: normalizeCompetenceKey(rule.startCompetence || thisMonth),
                     active: rule.active !== false,
                     createdAt: rule.createdAt || new Date().toISOString(),
@@ -373,7 +375,8 @@
                     subcategory: '',
                     description: normalizedRule.name,
                     amount: 0,
-                    status: normalizedRule.status,
+                    status: normalizedRule.active === false ? 'inactive' : 'active',
+                    exit_status: normalizedRule.status,
                     payment_method: '',
                     occurred_date: '',
                     due_date: '',
