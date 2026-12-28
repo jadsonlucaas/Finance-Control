@@ -220,3 +220,17 @@ describe('finance record central contracts', () => {
     expect(issues.map((issue) => issue.code)).toEqual(expect.arrayContaining(['LEGACY_SCHEMA_VERSION_MISSING', 'UNKNOWN_FIELD']));
   });
 });
+
+describe('percentage rule status contract', () => {
+  const rule = (overrides = {}) => ({
+    id: 'pct_1', type: 'percentage_rule', owner_uid: 'u1', owner_email: 'u1@example.com',
+    name: 'Dizimo', person: 'Jadson', percentage: 5, base: 'base_total_outras',
+    category: 'Dizimo', cycle: 'INICIO_MES', startCompetence: '2026-12', active: true,
+    ...overrides
+  });
+
+  it('rejects the exit status in the rule status field and accepts it as exit_status', () => {
+    expect(validateFinanceRecord(rule({ status: 'Em aberto' }), { requireOwner: true }).isValid).toBe(false);
+    expect(validateFinanceRecord(rule({ status: 'active', exit_status: 'Em aberto' }), { requireOwner: true }).isValid).toBe(true);
+  });
+});

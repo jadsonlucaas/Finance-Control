@@ -50,6 +50,7 @@ function normalizeRuleRecord(record = {}) {
     cycle: record.cycle === 'QUINZENA' ? 'QUINZENA' : 'INICIO_MES',
     startCompetence: record.startCompetence || record.start_competence || '',
     endCompetence: record.endCompetence || record.end_competence || '',
+    status: record.exit_status || record.status || '',
     active: record.active !== false
   };
 }
