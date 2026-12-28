@@ -59,6 +59,9 @@ function buildExpenseRecord(input = {}) {
 
 function buildIncomeRecord(input = {}) {
   if (input.record) return { ...input.record, type: 'entrada' };
+  // O formulario "Novo lancamento" ja envia o registro montado (earning_type/subcategory).
+  // Remontar com buildEntradaPayload apagava o tipo escolhido (Bonus, 13o etc.).
+  if (input.type === 'entrada') return { ...input };
   return buildEntradaPayload(input);
 }
 
