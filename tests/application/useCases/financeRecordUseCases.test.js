@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { buildEntradaPayload } from '../../../src/domain/recordPayloads.js';
 import { describe, expect, it, vi } from 'vitest';
 import { APPLICATION_RESULT_CODES } from '../../../src/application/gateway/applicationResult.js';
 import {
@@ -225,6 +226,23 @@ describe('expense use cases', () => {
 });
 
 describe('income, consolidation, installments and recurrence use cases', () => {
+  it('keeps the income type when the form sends an already built entrada payload', async () => {
+    const dependencies = deps();
+    const payload = buildEntradaPayload({
+      person: 'Jadson',
+      earningType: 'Bônus',
+      amount: 203.52,
+      competence: '2027-01',
+      cycle: 'INICIO_MES',
+      description: 'Valor de ajuste'
+    });
+    const result = await CreateIncome({ input: payload, context: context(), dependencies, now });
+    expect(result).toMatchObject({
+      success: true,
+      data: { type: 'entrada', subcategory: 'Bônus', earning_type: 'Bônus', macro_category: 'Rendimento', competence: '2027-01', amount: 203.52 }
+    });
+  });
+
   it('creates income with metadata and rejects invalid income without persistence', async () => {
     const dependencies = deps();
     expect(await CreateIncome({ input: incomeInput(), context: context(), dependencies, now }))
