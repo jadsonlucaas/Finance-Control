@@ -142,8 +142,8 @@ export function resolvePayslipPerson(payslip, payrollRecords = [], locale = 'pt-
       const own = tokens(name);
       return wanted.length && (wanted.every((token) => own.includes(token)) || own.every((token) => wanted.includes(token)));
     });
+    // Legenda que nao e nome de pessoa ("holerite de dezembro"): segue pelo nome impresso.
     if (found.length === 1) return found[0];
-    throw personNotFound(people, locale);
   }
   const printed = tokens(payslip.nome);
   const matches = people.filter((name) => {

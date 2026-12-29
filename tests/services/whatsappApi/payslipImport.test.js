@@ -68,6 +68,7 @@ describe('whatsapp-api: holerite', () => {
     expect(resolvePayslipPerson(normalizePayslip(HOLERITE), BASE_RECORDS)).toBe('Maria');
     expect(() => resolvePayslipPerson(normalizePayslip({ ...HOLERITE, nome: 'JOAO' }), BASE_RECORDS)).toThrow(/Carlos, Maria/);
     expect(resolvePayslipPerson(normalizePayslip({ ...HOLERITE, nome: 'JOAO', pessoa: 'carlos' }), BASE_RECORDS)).toBe('Carlos');
+    expect(resolvePayslipPerson(normalizePayslip({ ...HOLERITE, pessoa: 'dezembro' }), BASE_RECORDS)).toBe('Maria');
   });
 
   it('calcula salario, H.E., DSR e quinzena como o app', () => {
