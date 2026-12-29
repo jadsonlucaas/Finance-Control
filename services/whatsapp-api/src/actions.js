@@ -9,7 +9,7 @@ import { addMonthsClamped, createInstallmentSeries } from '../../../src/domain/i
 import { toPublicRecord } from './queries.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
 import { buildInvoiceRecords, invoiceAlreadyImported, invoiceConfirmation, invoiceKey, invoiceKeyGeneration, invoiceSummary, lastInvoiceImport, matchExistingRecords, normalizeInvoice, planInstallments, nothingToUndo, undoInvoiceConfirmation, undoInvoiceSummary } from './invoiceImport.js';
-import { buildPayslipPlan, lastPayslipImport, normalizePayslip, nothingToUndoPayslip, payslipAlreadyImported, payslipConfirmation, payslipKey, payslipKeyGeneration, payslipSummary, resolvePayslipPerson, undoPayslipConfirmation, undoPayslipSummary } from './payslipImport.js';
+import { assertPayslipComplete, buildPayslipPlan, lastPayslipImport, normalizePayslip, nothingToUndoPayslip, payslipAlreadyImported, payslipConfirmation, payslipKey, payslipKeyGeneration, payslipSummary, resolvePayslipPerson, undoPayslipConfirmation, undoPayslipSummary } from './payslipImport.js';
 import { autoExpenseCategory, autoPaymentMethod, buildPaymentMethods, buildReferenceCatalog, canonicalPaymentMethod, resolveExpenseCategory } from './references.js';
 
 export const PENDING_ACTION_TTL_MS = 10 * 60 * 1000;
@@ -379,6 +379,7 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     } else if (acao === 'importar_holerite') {
       // Holerite lido pelo n8n: confere com o calculo do app e lanca so o que falta, apos o "sim".
       const payslip = normalizePayslip(dados);
+      assertPayslipComplete(payslip, prefs.locale);
       const [lookups, payrollRecords] = await Promise.all([loadLookups(uid), store.listPayrollRecords(uid, payslip.competencia)]);
       const person = resolvePayslipPerson(payslip, payrollRecords, prefs.locale);
       const plan = buildPayslipPlan(payslip, {

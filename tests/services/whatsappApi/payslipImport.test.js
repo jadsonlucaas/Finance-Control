@@ -26,7 +26,7 @@ const HOLERITE = {
   empresa: 'Empresa Exemplo',
   nome: 'MARIA TESTE DA SILVA',
   referencia: '2026-12',
-  liquido: 2259.5,
+  liquido: 1960,
   linhas: [
     { descricao: 'SALARIO', valor: 4833.33, tipo: 'salario' },
     { descricao: 'LIC. MEDICA', valor: 166.67, tipo: 'salario' },
@@ -124,7 +124,7 @@ describe('whatsapp-api: holerite', () => {
 
   it('13o com liquido positivo vira entrada e responde em espanhol no +34', async () => {
     const { call, entries } = setup({ phone: PHONE_ES });
-    const dados = { ...HOLERITE, linhas: [{ descricao: '13 SALARIO 2a PARCELA', valor: 2500, tipo: 'decimo_terceiro' }, { descricao: 'INSS 13', valor: 300, tipo: 'inss_13' }, { descricao: 'ADIANT. 13o PAGO EM NOV', valor: 1000, tipo: 'desconto_13' }] };
+    const dados = { ...HOLERITE, liquido: 1200, linhas: [{ descricao: '13 SALARIO 2a PARCELA', valor: 2500, tipo: 'decimo_terceiro' }, { descricao: 'INSS 13', valor: 300, tipo: 'inss_13' }, { descricao: 'ADIANT. 13o PAGO EM NOV', valor: 1000, tipo: 'desconto_13' }] };
     const prepared = await call('acoes/preparar', { acao: 'importar_holerite', dados });
     expect(prepared.body.resposta_usuario).toContain('🧾 *Nómina dic/2026*');
     expect(prepared.body.resposta_usuario).toContain('• Paga extra (13º) neta: +');
@@ -174,9 +174,21 @@ describe('whatsapp-api: holerite', () => {
     expect(prepared.body.itens).toBe(3);
   });
 
+  it('recusa holerite lido pela metade (so proventos) sem preparar nada', async () => {
+    const { call, entries } = setup({ phone: PHONE_ES });
+    const dados = { ...HOLERITE, total_descontos: 4540, linhas: HOLERITE.linhas.filter((line) => ['salario', 'hora_extra', 'dsr', 'decimo_terceiro'].includes(line.tipo)) };
+    const prepared = await call('acoes/preparar', { acao: 'importar_holerite', dados });
+    expect(prepared.status).toBe(422);
+    expect(prepared.body.erro.codigo).toBe('PAYSLIP_INCOMPLETE');
+    expect(prepared.body.erro.mensagem).toContain('No pude leer la nómina completa');
+    const semTotal = await call('acoes/preparar', { acao: 'importar_holerite', dados: { ...dados, total_descontos: 0 } });
+    expect(semTotal.body.erro.codigo).toBe('PAYSLIP_INCOMPLETE');
+    expect(await entries()).toHaveLength(0);
+  });
+
   it('so conferencia quando nao ha nada a lancar', async () => {
     const { call, entries } = setup();
-    const dados = { ...HOLERITE, linhas: HOLERITE.linhas.filter((line) => ['salario', 'hora_extra'].includes(line.tipo)) };
+    const dados = { ...HOLERITE, liquido: 6000, linhas: HOLERITE.linhas.filter((line) => ['salario', 'hora_extra'].includes(line.tipo)) };
     const prepared = await call('acoes/preparar', { acao: 'importar_holerite', dados });
     expect(prepared.body.status).toBe('nada_a_lancar');
     expect(prepared.body.resposta_usuario).toContain('Não há nada novo para lançar.');

@@ -109,6 +109,27 @@ export function normalizePayslip(dados = {}) {
   };
 }
 
+/** Diferenca aceita entre o liquido impresso e proventos - descontos lidos. */
+export const PAYSLIP_TOTAL_TOLERANCE = 2;
+
+/**
+ * A IA pode pular uma coluna inteira (ex.: so leu os proventos). Se o liquido impresso nao fecha
+ * com proventos - descontos lidos, nada e preparado: melhor pedir de novo do que lancar pela metade.
+ */
+export function assertPayslipComplete(payslip, locale = 'pt-BR') {
+  const earnings = roundCurrency(payslip.linhas.filter((line) => EARNING_TYPES.has(line.tipo)).reduce((sum, line) => sum + line.valor, 0));
+  const deductions = roundCurrency(payslip.linhas.filter((line) => !EARNING_TYPES.has(line.tipo)).reduce((sum, line) => sum + line.valor, 0));
+  const off = (a, b) => Math.abs(a - b) > PAYSLIP_TOTAL_TOLERANCE;
+  const broken = (payslip.liquido > 0 && off(roundCurrency(earnings - deductions), payslip.liquido)) ||
+    (payslip.total_descontos > 0 && off(deductions, payslip.total_descontos)) ||
+    (payslip.total_proventos > 0 && off(earnings, payslip.total_proventos));
+  if (!broken) return { earnings, deductions };
+  const es = isSpanish(locale);
+  throw new ApiError(422, 'PAYSLIP_INCOMPLETE', es
+    ? `No pude leer la nómina completa (proventos ${formatMoney(earnings)} − descuentos ${formatMoney(deductions)} no da el líquido ${formatMoney(payslip.liquido)}). No apunté nada. Envía el PDF otra vez o una foto nítida.`
+    : `Não consegui ler o holerite inteiro (proventos ${formatMoney(earnings)} − descontos ${formatMoney(deductions)} não dá o líquido ${formatMoney(payslip.liquido)}). Não lancei nada. Mande o PDF de novo ou uma foto nítida.`, { proventos: earnings, descontos: deductions, liquido: payslip.liquido });
+}
+
 function sumOf(payslip, ...types) {
   return roundCurrency(payslip.linhas.filter((line) => types.includes(line.tipo)).reduce((sum, line) => sum + line.valor, 0));
 }
