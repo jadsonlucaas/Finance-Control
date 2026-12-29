@@ -307,6 +307,12 @@ export function createMemoryStore(seed = {}, { shared = [], profiles = {} } = {}
       if (data) snapshots.set(competence, clone(data));
       else snapshots.delete(competence);
     },
+    async listPayrollRecords(uid, competence) {
+      return [...bucket(uid).records.values()]
+        .filter((record) => record.type === 'pessoa' || record.type === 'salario_historico' ||
+          (record.type === 'controle_horas' && record.competence === competence))
+        .map(clone);
+    },
     async listReferenceRecords(uid) {
       const personal = [...bucket(uid).records.values()].filter((record) => record.type === 'macro' || record.type === 'categoria');
       return [...shared, ...personal].map(clone);

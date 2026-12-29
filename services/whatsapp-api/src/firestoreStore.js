@@ -522,6 +522,15 @@ export function createFirestoreStore(db) {
         .get();
       return snapshot.docs.map((doc) => ({ ...doc.data(), competence: doc.id }));
     },
+    /** Holerite: pessoas, historico salarial e horas extras da competencia (calculo do Dashboard). */
+    async listPayrollRecords(uid, competence) {
+      const [people, hours] = await Promise.all([
+        records(uid).where('type', 'in', ['pessoa', 'salario_historico']).get(),
+        records(uid).where('type', '==', 'controle_horas').where('competence', '==', competence).get()
+      ]);
+      const toRecords = (snapshot) => snapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
+      return [...toRecords(people), ...toRecords(hours)];
+    },
     async listReferenceRecords(uid) {
       // Referencias globais (shared_macros/shared_categories) + pessoais do proprio usuario.
       const [macros, categories, personal] = await Promise.all([
