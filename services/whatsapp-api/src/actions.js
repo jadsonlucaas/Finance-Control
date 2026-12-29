@@ -9,12 +9,13 @@ import { addMonthsClamped, createInstallmentSeries } from '../../../src/domain/i
 import { toPublicRecord } from './queries.js';
 import { shiftCompetence } from '../../../src/core/recordsHistoryWindow.js';
 import { buildInvoiceRecords, invoiceAlreadyImported, invoiceConfirmation, invoiceKey, invoiceKeyGeneration, invoiceSummary, lastInvoiceImport, matchExistingRecords, normalizeInvoice, planInstallments, nothingToUndo, undoInvoiceConfirmation, undoInvoiceSummary } from './invoiceImport.js';
+import { buildPayslipPlan, lastPayslipImport, normalizePayslip, nothingToUndoPayslip, payslipAlreadyImported, payslipConfirmation, payslipKey, payslipKeyGeneration, payslipSummary, resolvePayslipPerson, undoPayslipConfirmation, undoPayslipSummary } from './payslipImport.js';
 import { autoExpenseCategory, autoPaymentMethod, buildPaymentMethods, buildReferenceCatalog, canonicalPaymentMethod, resolveExpenseCategory } from './references.js';
 
 export const PENDING_ACTION_TTL_MS = 10 * 60 * 1000;
 // Uma confirmacao parada em processing por mais que isso (queda do processo) pode ser retomada.
 export const STALE_PROCESSING_MS = 2 * 60 * 1000;
-export const ACTIONS = Object.freeze(['registrar_despesa', 'registrar_receita', 'marcar_pago', 'editar', 'excluir', 'importar_fatura', 'desfazer_fatura']);
+export const ACTIONS = Object.freeze(['registrar_despesa', 'registrar_receita', 'marcar_pago', 'editar', 'excluir', 'importar_fatura', 'desfazer_fatura', 'importar_holerite', 'desfazer_holerite']);
 const SOURCE_CHANNEL = 'future_integration';
 const CREATED_BY_ID = 'whatsapp-api';
 const MAX_TEXT = 140;
@@ -366,7 +367,59 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     if (acao === 'registrar_receita' && dados.parcelas !== undefined && dados.parcelas !== null && dados.parcelas !== '') {
       throw badRequest('INSTALLMENTS_ONLY_FOR_EXPENSES', 'Parcelamento so vale para despesas.');
     }
-    if (acao === 'desfazer_fatura') {
+    if (acao === 'desfazer_holerite') {
+      const { records: existing } = await loadLookups(uid);
+      const last = lastPayslipImport(existing);
+      if (!last) {
+        const texto = nothingToUndoPayslip(prefs.locale);
+        return { status: 'nada_a_desfazer', acao, resumo: texto, resposta_usuario: texto };
+      }
+      pending.undo = last;
+      resumo = undoPayslipSummary(last, prefs.locale);
+    } else if (acao === 'importar_holerite') {
+      // Holerite lido pelo n8n: confere com o calculo do app e lanca so o que falta, apos o "sim".
+      const payslip = normalizePayslip(dados);
+      const [lookups, payrollRecords] = await Promise.all([loadLookups(uid), store.listPayrollRecords(uid, payslip.competencia)]);
+      const person = resolvePayslipPerson(payslip, payrollRecords, prefs.locale);
+      const plan = buildPayslipPlan(payslip, {
+        person,
+        payrollRecords,
+        records: lookups.records,
+        nowIso,
+        base: { source_mode: 'manual', schema_version: FINANCE_RECORD_SCHEMA_VERSION, source_channel: SOURCE_CHANNEL, created_by_type: 'integration', created_by_id: CREATED_BY_ID }
+      });
+      const records = plan.items.map((item) => {
+        const clean = stripUndefined(item.record);
+        assertValidRecord(clean);
+        return clean;
+      });
+      resumo = payslipSummary(payslip, plan, prefs.locale);
+      const conferencia = plan.checks;
+      if (!records.length) {
+        return { status: 'nada_a_lancar', acao, resumo, resposta_usuario: resumo, itens: 0, conferencia };
+      }
+      // Mesmo holerite de novo: nao duplica. Depois de "desfazer", entra com outra chave.
+      const baseKey = payslipKey(uid, payslip, person);
+      const prefixOf = (candidate) => `holerite_${candidate}_`;
+      let key = baseKey;
+      for (let generation = 1; ; generation += 1) {
+        const found = lookups.records.filter((record) => String(record.id || '').startsWith(prefixOf(key)));
+        const first = found.length ? null : await store.getRecord(uid, `${prefixOf(key)}1`);
+        const existing = first ? [first] : found;
+        if (!existing.length) break;
+        if (existing.some((record) => record.archived !== true) || generation > 20) throw payslipAlreadyImported(prefs.locale);
+        key = payslipKeyGeneration(baseKey, generation);
+      }
+      pending.records = records;
+      pending.record_ids = records.map((_, index) => `${prefixOf(key)}${index + 1}`);
+      pending.holerite = {
+        pessoa: person,
+        referencia: payslip.referencia,
+        competencia: payslip.competencia,
+        quantidade: records.length,
+        conferencia
+      };
+    } else if (acao === 'desfazer_fatura') {
       // Arquiva os lancamentos da ultima importacao de fatura (so apos o "sim").
       const { records: existing } = await loadLookups(uid);
       const last = lastInvoiceImport(existing);
@@ -507,11 +560,12 @@ export function createActionService({ store, now = () => new Date(), newId = () 
       acao,
       resumo,
       ...(pending.fatura ? { resposta_usuario: resumo, itens: pending.fatura.quantidade, ja_lancadas: pending.fatura.ja_lancadas } : {}),
+      ...(pending.holerite ? { resposta_usuario: resumo, itens: pending.holerite.quantidade, conferencia: pending.holerite.conferencia } : {}),
       ...(pending.undo ? { resposta_usuario: resumo, itens: pending.undo.quantidade } : {}),
       ...(pending.pergunta ? { resposta_usuario: pending.pergunta } : {}),
       expira_em: pending.expires_at,
       // Cadastro e automatico (o usuario corrige depois, se quiser); pagar/editar/excluir pedem "sim".
-      instrucao: pending.pergunta || pending.fatura || pending.undo
+      instrucao: pending.pergunta || pending.fatura || pending.holerite || pending.undo
         ? 'Envie ao usuario exatamente o texto de resposta_usuario (ja esta no idioma dele) e so chame confirmar apos um "sim" explicito.'
         : 'Mostre o resumo ao usuario e so chame confirmar apos um "sim" explicito.'
     };
@@ -669,7 +723,13 @@ export function createActionService({ store, now = () => new Date(), newId = () 
     // Cadastro automatico: frase pronta no idioma do numero; o agente so repassa.
     if (pending.undo) {
       result.desfeito = { quantidade: pending.undo.quantidade, valor: pending.undo.valor };
-      result.resposta_usuario = undoInvoiceConfirmation(pending.undo, prefs.locale);
+      result.resposta_usuario = pending.undo.tipo === 'holerite'
+        ? undoPayslipConfirmation(pending.undo, prefs.locale)
+        : undoInvoiceConfirmation(pending.undo, prefs.locale);
+    } else if (pending.holerite) {
+      const { conferencia: _checks, ...meta } = pending.holerite;
+      result.holerite = meta;
+      result.resposta_usuario = payslipConfirmation(pending.holerite, prefs.locale);
     } else if (pending.fatura) {
       result.fatura = pending.fatura;
       result.resposta_usuario = invoiceConfirmation(pending.fatura, prefs.locale);
